@@ -193,14 +193,17 @@ fun PageHeaderRow(
     }
 }
 
-/** A filter chip in the same glass style as the pills and dock. The "selected" look is the droplet [ChipRow] draws over it. */
+/** A choice chip in the glass style. The selected one is filled with the accent tint and its label is bold. */
 @Composable
 fun GlassChip(hz: HazeState, selected: Boolean, label: String, modifier: Modifier = Modifier, onClick: () -> Unit) {
+    val sel = MaterialTheme.colorScheme.primary
     Box(
-        modifier.heightIn(min = 40.dp).glass(hz, CircleShape).tap(onClick).padding(horizontal = 18.dp),
+        modifier.heightIn(min = 40.dp).glass(hz, CircleShape)
+            .then(if (selected) Modifier.background(sel.copy(alpha = 0.22f), CircleShape).border(1.5.dp, sel.copy(alpha = 0.7f), CircleShape) else Modifier)
+            .tap(onClick).padding(horizontal = 18.dp),
         contentAlignment = Alignment.Center,
     ) {
-        Text(label, fontWeight = FontWeight.SemiBold, maxLines = 1, style = MaterialTheme.typography.labelLarge,
+        Text(label, fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium, maxLines = 1, style = MaterialTheme.typography.labelLarge,
             color = if (selected) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.onSurfaceVariant)
     }
 }
