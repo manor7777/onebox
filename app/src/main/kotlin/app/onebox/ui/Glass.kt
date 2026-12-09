@@ -57,17 +57,27 @@ import dev.chrisbanes.haze.hazeChild
  * Frosted-glass surface: blurs whatever sits under it in [hz] (Haze; real blur on API 31+, scrim fallback otherwise).
  * The AGSL lens/refraction layer is planned on top of this for API 33+.
  */
+/**
+ * True inside a page's scrolling content, which is itself the blur source ([Modifier.haze]). Haze forbids a blurring
+ * child inside its own source (it throws), so [glass] there draws frosted glass without the live blur.
+ */
+val LocalInsideHazeSource = androidx.compose.runtime.staticCompositionLocalOf { false }
+
 @Composable
 fun Modifier.glass(hz: HazeState, shape: Shape = CircleShape): Modifier {
     val surface = MaterialTheme.colorScheme.surface
-    return this
-        .hazeChild(
+    val onSurface = MaterialTheme.colorScheme.onSurface
+    val base = if (LocalInsideHazeSource.current) {
+        this.clip(shape).background(androidx.compose.ui.graphics.lerp(surface, onSurface, 0.06f).copy(alpha = 0.92f), shape)
+    } else {
+        this.hazeChild(
             state = hz,
             shape = shape,
             style = HazeStyle(backgroundColor = surface, tint = HazeTint(surface.copy(alpha = 0.40f)), blurRadius = 24.dp),
-        )
-        .clip(shape)
-        .border(1.dp, MaterialTheme.colorScheme.onSurface.copy(alpha = 0.10f), shape)
+        ).clip(shape)
+    }
+    return base
+        .border(1.dp, onSurface.copy(alpha = 0.10f), shape)
         .then(if (Build.VERSION.SDK_INT >= 33) Modifier.lensHighlight() else Modifier)
 }
 
@@ -150,7 +160,8 @@ fun GlassHeaderPage(
     var headerPx by androidx.compose.runtime.remember { androidx.compose.runtime.mutableIntStateOf(0) }
     val headerH = if (headerPx > 0) with(density) { headerPx.toDp() } else status + 64.dp
     Box(Modifier.fillMaxSize()) {
-        content(headerH)
+        // The content is the blur source: glass inside it must not blur (see LocalInsideHazeSource).
+        androidx.compose.runtime.CompositionLocalProvider(LocalInsideHazeSource provides true) { content(headerH) }
         EdgeScrim(hz, atTop = true, Modifier.align(Alignment.TopCenter).height(headerH + ScrimFade))
         Column(
             Modifier.fillMaxWidth().onSizeChanged { headerPx = it.height }.padding(top = status + 4.dp).padding(bottom = 4.dp),
