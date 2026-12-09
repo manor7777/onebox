@@ -141,7 +141,7 @@ fun MessageScreen(
                     Loaded.Loading -> Box(Modifier.fillMaxWidth().padding(32.dp), contentAlignment = Alignment.Center) { CircularProgressIndicator() }
                     is Loaded.Failed -> Text(l.message, color = MaterialTheme.colorScheme.error)
                     is Loaded.Ok -> {
-                        MessageBody(hz, l.body)
+                        MessageBody(hz, l.body, m.fromAddr)
                         if (l.body.attachments.isNotEmpty()) {
                             Spacer(Modifier.height(12.dp))
                             l.body.attachments.forEach { name ->
@@ -179,16 +179,23 @@ private fun HeaderAction(icon: androidx.compose.ui.graphics.vector.ImageVector, 
  */
 @SuppressLint("SetJavaScriptEnabled")
 @Composable
-private fun MessageBody(hz: HazeState, body: Body) {
+private fun MessageBody(hz: HazeState, body: Body, fromAddr: String) {
     val html = body.html
-    var images by remember { mutableStateOf(false) }
+    val always by Mail.prefs.imagesAlways.collectAsStateWithLifecycle()
+    val trusted by Mail.prefs.trustedSenders.collectAsStateWithLifecycle()
+    val sender = fromAddr.trim().lowercase()
+    var tapped by remember { mutableStateOf(false) }
+    val images = tapped || always || sender in trusted
     var original by remember { mutableStateOf(false) }
     val darkUi = MaterialTheme.colorScheme.background.luminance() < 0.5f
     val dark = darkUi && !original
     val hasImages = html != null && html.contains("<img", ignoreCase = true)
     if ((hasImages && !images) || darkUi) {
         Row(Modifier.padding(bottom = 10.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            if (hasImages && !images) GlassPillButton(hz, Icons.Outlined.Image, "Show images") { images = true }
+            if (hasImages && !images) {
+                GlassPillButton(hz, Icons.Outlined.Image, "Show images") { tapped = true }
+                if (sender.isNotEmpty()) GlassPillButton(hz, null, "Always from sender") { Mail.prefs.setTrusted(sender, true) }
+            }
             if (darkUi) GlassPillButton(
                 hz, if (original) Icons.Outlined.DarkMode else Icons.Outlined.LightMode,
                 if (original) "Dark" else "Original colours",

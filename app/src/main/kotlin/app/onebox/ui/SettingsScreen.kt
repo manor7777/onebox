@@ -53,6 +53,7 @@ fun SettingsScreen(onBack: () -> Unit, onAddAccount: () -> Unit) {
     val push by Mail.prefs.push.collectAsStateWithLifecycle()
     val theme by Mail.prefs.theme.collectAsStateWithLifecycle()
     var removing by remember { mutableStateOf<Account?>(null) }
+    var confirmImages by remember { mutableStateOf(false) }
     // Re-read system state when coming back from Android's settings.
     var tick by remember { mutableIntStateOf(0) }
     LifecycleEventEffect(Lifecycle.Event.ON_RESUME) { tick++ }
@@ -165,6 +166,35 @@ fun SettingsScreen(onBack: () -> Unit, onAddAccount: () -> Unit) {
                     }
                 }
 
+                Section("Images") {
+                    val always by Mail.prefs.imagesAlways.collectAsStateWithLifecycle()
+                    val trusted by Mail.prefs.trustedSenders.collectAsStateWithLifecycle()
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Column(Modifier.weight(1f)) {
+                            Text("Always show images", fontWeight = FontWeight.SemiBold)
+                            Text(
+                                "Off (recommended): remote images stay blocked until you tap Show images, or choose Always from sender in a message. " +
+                                    "On: every image in every email loads automatically.",
+                                style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        }
+                        GlassSwitch(always, Modifier.padding(start = 12.dp)) { on -> if (on) confirmImages = true else Mail.prefs.setImagesAlways(false) }
+                    }
+                    if (always) Text(
+                        "Warning: senders and advertisers can see when you open their mail, roughly where you are, and which device you use.",
+                        style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error,
+                    )
+                    if (trusted.isNotEmpty()) {
+                        Text("Always shown for ${trusted.size} sender${if (trusted.size == 1) "" else "s"}", fontWeight = FontWeight.SemiBold)
+                        trusted.sorted().forEach { addr ->
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                Text(addr, Modifier.weight(1f), style = MaterialTheme.typography.bodySmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                GlassSmallButton("Remove", color = MaterialTheme.colorScheme.error) { Mail.prefs.setTrusted(addr, false) }
+                            }
+                        }
+                    }
+                }
+
                 Section("Appearance") {
                     Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         listOf("system" to "System", "light" to "Light", "dark" to "Dark", "black" to "Black").forEach { (id, label) ->
@@ -201,6 +231,20 @@ fun SettingsScreen(onBack: () -> Unit, onAddAccount: () -> Unit) {
             }
         }
     }
+
+    if (confirmImages) AlertDialog(
+        onDismissRequest = { confirmImages = false },
+        title = { Text("Always load images?") },
+        text = {
+            Text(
+                "Remote images are how senders track you: each one tells them that you opened the email, when, your approximate location and your device, " +
+                    "and spam and phishing senders use it to confirm your address is real. Onebox blocks them by default for this reason.\n\n" +
+                    "Only turn this on if you accept that for every email, from every sender. \"Always from sender\" in a message is safer.",
+            )
+        },
+        confirmButton = { TextButton(onClick = { Mail.prefs.setImagesAlways(true); confirmImages = false }) { Text("Load all images", color = MaterialTheme.colorScheme.error) } },
+        dismissButton = { TextButton(onClick = { confirmImages = false }) { Text("Keep blocking") } },
+    )
 
     removing?.let { a ->
         AlertDialog(
