@@ -68,7 +68,7 @@ fun ComposeScreen(draft: Draft, onClose: () -> Unit) {
             },
         ) { headerH ->
             Column(
-                Modifier.fillMaxSize().haze(hz).verticalScroll(rememberScrollState())
+                Modifier.fillMaxSize().haze(hz).glassBackdrop().verticalScroll(rememberScrollState())
                     .padding(top = headerH + 8.dp, start = 16.dp, end = 16.dp).imePadding().navigationBarsPadding(),
                 verticalArrangement = Arrangement.spacedBy(10.dp),
             ) {
@@ -97,11 +97,15 @@ fun ComposeScreen(draft: Draft, onClose: () -> Unit) {
 }
 
 @Composable
-fun fieldColors() = OutlinedTextFieldDefaults.colors(
-    unfocusedContainerColor = MaterialTheme.colorScheme.surfaceContainer,
-    focusedContainerColor = MaterialTheme.colorScheme.surfaceContainer,
-    unfocusedBorderColor = Color.Transparent,
-)
+fun fieldColors(): TextFieldColors {
+    // Glass fields: a see-through pane with a faint rim, the accent rim when focused.
+    val pane = if (isDarkGlass()) Color.White.copy(alpha = 0.07f) else Color.White.copy(alpha = 0.62f)
+    return OutlinedTextFieldDefaults.colors(
+        unfocusedContainerColor = pane,
+        focusedContainerColor = pane,
+        unfocusedBorderColor = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.10f),
+    )
+}
 
 @Composable
 fun Field(

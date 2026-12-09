@@ -47,6 +47,8 @@ import androidx.compose.ui.graphics.RectangleShape
 import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.Shape
+import androidx.compose.ui.graphics.luminance
+import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.unit.dp
 import dev.chrisbanes.haze.HazeState
 import dev.chrisbanes.haze.HazeStyle
@@ -233,4 +235,84 @@ fun GlassPillButton(
         if (icon != null) androidx.compose.material3.Icon(icon, null, tint = c, modifier = Modifier.size(20.dp))
         Text(label, fontWeight = FontWeight.SemiBold, style = MaterialTheme.typography.labelLarge, color = c)
     }
+}
+
+/** True when the theme is dark (dark or black), judged from the surface colour. */
+@Composable
+fun isDarkGlass(): Boolean = MaterialTheme.colorScheme.surface.luminance() < 0.5f
+
+/**
+ * A pane of glass inside a scrolling page (rows, settings sections): a translucent fill over the [glassBackdrop], a rim
+ * that is bright along the top edge and fades downwards, and the lens rim light. [strong] makes it more opaque and
+ * lifts it a little (unread mail, the selected item).
+ */
+@Composable
+fun Modifier.glassCard(shape: Shape, corner: androidx.compose.ui.unit.Dp, strong: Boolean = false): Modifier {
+    val dark = isDarkGlass()
+    val fill = if (dark) Color.White.copy(alpha = if (strong) 0.11f else 0.05f) else Color.White.copy(alpha = if (strong) 0.82f else 0.48f)
+    val rim = Brush.verticalGradient(
+        listOf(
+            Color.White.copy(alpha = if (dark) (if (strong) 0.28f else 0.16f) else 0.95f),
+            Color.White.copy(alpha = if (dark) 0.03f else 0.35f),
+        ),
+    )
+    val edge = MaterialTheme.colorScheme.onSurface.copy(alpha = if (dark) 0.0f else 0.06f)
+    return this
+        .then(if (strong && !dark) Modifier.shadow(6.dp, shape, ambientColor = Color.Black.copy(alpha = 0.10f), spotColor = Color.Black.copy(alpha = 0.10f)) else Modifier)
+        .clip(shape)
+        .background(fill, shape)
+        .border(1.dp, edge, shape)
+        .border(1.dp, rim, shape)
+        .then(if (Build.VERSION.SDK_INT >= 33) Modifier.lensHighlight(corner) else Modifier)
+}
+
+/**
+ * The soft colour field glass sits on: two large, faint glows in the theme's accent colours over the page background.
+ * Apply it to a page's blur source (after [Modifier.haze]) so the header's frosted band shows the same colours.
+ */
+@Composable
+fun Modifier.glassBackdrop(): Modifier {
+    val cs = MaterialTheme.colorScheme
+    val dark = isDarkGlass()
+    val bg = cs.background
+    val a = cs.primary.copy(alpha = if (dark) 0.20f else 0.16f)
+    val b = cs.tertiary.copy(alpha = if (dark) 0.16f else 0.14f)
+    return drawBehind {
+        drawRect(bg)
+        val r1 = size.width * 1.0f
+        val c1 = androidx.compose.ui.geometry.Offset(size.width * 0.05f, size.height * 0.12f)
+        drawCircle(Brush.radialGradient(listOf(a, Color.Transparent), c1, r1), r1, c1)
+        val r2 = size.width * 1.1f
+        val c2 = androidx.compose.ui.geometry.Offset(size.width * 1.0f, size.height * 0.62f)
+        drawCircle(Brush.radialGradient(listOf(b, Color.Transparent), c2, r2), r2, c2)
+    }
+}
+
+/** An iOS-style switch: a pill track that turns green when on, with a white knob that slides across. */
+@Composable
+fun GlassSwitch(checked: Boolean, modifier: Modifier = Modifier, onChange: (Boolean) -> Unit) {
+    val dark = isDarkGlass()
+    val track by androidx.compose.animation.animateColorAsState(
+        if (checked) Color(0xFF34C759) else if (dark) Color.White.copy(alpha = 0.16f) else Color.Black.copy(alpha = 0.10f), label = "track",
+    )
+    val x by androidx.compose.animation.core.animateDpAsState(if (checked) 22.dp else 2.dp, label = "knob")
+    Box(
+        modifier.size(width = 52.dp, height = 32.dp).clip(CircleShape).background(track)
+            .border(1.dp, Color.White.copy(alpha = if (dark) 0.10f else 0.5f), CircleShape)
+            .tap { onChange(!checked) },
+    ) {
+        Box(
+            Modifier.offset(x = x).align(Alignment.CenterStart).size(28.dp)
+                .shadow(3.dp, CircleShape).clip(CircleShape).background(Color.White),
+        )
+    }
+}
+
+/** A small glass pill for secondary actions in a list (Remove...). */
+@Composable
+fun GlassSmallButton(label: String, modifier: Modifier = Modifier, color: Color = MaterialTheme.colorScheme.primary, onClick: () -> Unit) {
+    Box(
+        modifier.heightIn(min = 34.dp).glassCard(CircleShape, 17.dp).tap(onClick).padding(horizontal = 14.dp),
+        contentAlignment = Alignment.Center,
+    ) { Text(label, color = color, fontWeight = FontWeight.SemiBold, style = MaterialTheme.typography.labelLarge) }
 }

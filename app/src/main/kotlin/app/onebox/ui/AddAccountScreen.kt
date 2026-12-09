@@ -116,7 +116,7 @@ fun AddAccountScreen(onDone: () -> Unit) {
             },
         ) { headerH ->
             Column(
-                Modifier.fillMaxSize().haze(hz).verticalScroll(rememberScrollState())
+                Modifier.fillMaxSize().haze(hz).glassBackdrop().verticalScroll(rememberScrollState())
                     .padding(top = headerH + 8.dp, start = 16.dp, end = 16.dp).imePadding().navigationBarsPadding(),
                 verticalArrangement = Arrangement.spacedBy(12.dp),
             ) {
@@ -169,7 +169,7 @@ fun AddAccountScreen(onDone: () -> Unit) {
 @Composable
 private fun Guide(p: Provider, onOpen: (String) -> Unit) {
     Column(
-        Modifier.fillMaxWidth().clip(RoundedCornerShape(24.dp)).background(MaterialTheme.colorScheme.surfaceContainer).padding(16.dp),
+        Modifier.fillMaxWidth().glassCard(RoundedCornerShape(26.dp), 26.dp).padding(18.dp),
         verticalArrangement = Arrangement.spacedBy(10.dp),
     ) {
         Row(verticalAlignment = Alignment.CenterVertically) {

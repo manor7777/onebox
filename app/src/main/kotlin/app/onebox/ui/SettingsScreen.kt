@@ -75,7 +75,7 @@ fun SettingsScreen(onBack: () -> Unit, onAddAccount: () -> Unit) {
             },
         ) { headerH ->
             Column(
-                Modifier.fillMaxSize().haze(hz).verticalScroll(rememberScrollState())
+                Modifier.fillMaxSize().haze(hz).glassBackdrop().verticalScroll(rememberScrollState())
                     .padding(top = headerH + 8.dp, start = 16.dp, end = 16.dp).navigationBarsPadding(),
                 verticalArrangement = Arrangement.spacedBy(14.dp),
             ) {
@@ -92,7 +92,7 @@ fun SettingsScreen(onBack: () -> Unit, onAddAccount: () -> Unit) {
                                     color = if (status[a.id] is PushStatus.Error) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant,
                                 )
                             }
-                            TextButton(onClick = { removing = a }) { Text("Remove") }
+                            GlassSmallButton("Remove", color = MaterialTheme.colorScheme.error) { removing = a }
                         }
                     }
                     GlassPillButton(hz, Icons.Outlined.PersonAdd, "Add account", onClick = onAddAccount)
@@ -109,7 +109,7 @@ fun SettingsScreen(onBack: () -> Unit, onAddAccount: () -> Unit) {
                                 style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
                             )
                         }
-                        Switch(push, { Mail.prefs.setPush(it); Push.ensure(ctx) }, Modifier.padding(start = 12.dp))
+                        GlassSwitch(push, Modifier.padding(start = 12.dp)) { Mail.prefs.setPush(it); Push.ensure(ctx) }
                     }
                     CheckRow(
                         ok = batteryOk, title = "Battery: Unrestricted",
@@ -137,8 +137,29 @@ fun SettingsScreen(onBack: () -> Unit, onAddAccount: () -> Unit) {
                     Text("Archive applies in the inbox; in other folders it does nothing.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 }
 
+                Section("Message list") {
+                    val densityId by Mail.prefs.density.collectAsStateWithLifecycle()
+                    Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        RowDensity.entries.forEach { d -> GlassChip(hz, densityId == d.id, d.label) { Mail.prefs.setDensity(d.id) } }
+                    }
+                    // A live preview of the chosen size, unread above read.
+                    val d = RowDensity.of(densityId)
+                    val demo = accounts.firstOrNull()
+                    val now = remember { System.currentTimeMillis() }
+                    Column(verticalArrangement = Arrangement.spacedBy(d.gap)) {
+                        MailRow(
+                            app.onebox.data.MailItem(demo?.id ?: "", "INBOX", 2L, "Alex Rivera", "alex@example.com", "", "Dinner on Friday?", now, seen = false, flagged = false, snippet = "Thought we could try the new place on the corner, around 7?"),
+                            demo, showAccount = accounts.size > 1, d = d,
+                        ) {}
+                        MailRow(
+                            app.onebox.data.MailItem(demo?.id ?: "", "INBOX", 1L, "Weekly digest", "news@example.com", "", "Your week in review", now - 86_400_000L, seen = true, flagged = false, snippet = "Five stories you might have missed this week."),
+                            demo, showAccount = accounts.size > 1, d = d,
+                        ) {}
+                    }
+                }
+
                 Section("Appearance") {
-                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         listOf("system" to "System", "light" to "Light", "dark" to "Dark", "black" to "Black").forEach { (id, label) ->
                             GlassChip(hz, theme == id, label) { Mail.prefs.setTheme(id) }
                         }
@@ -198,7 +219,7 @@ private fun statusText(s: PushStatus?, push: Boolean) = when {
 @Composable
 private fun Section(title: String, content: @Composable ColumnScope.() -> Unit) {
     Column(
-        Modifier.fillMaxWidth().clip(RoundedCornerShape(24.dp)).background(MaterialTheme.colorScheme.surfaceContainer).padding(16.dp),
+        Modifier.fillMaxWidth().glassCard(RoundedCornerShape(26.dp), 26.dp).padding(18.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
         Text(title, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)

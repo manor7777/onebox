@@ -108,6 +108,18 @@ class Prefs(ctx: Context) {
         sp.edit().putString(if (right) "swipe_right" else "swipe_left", action).apply()
     }
 
+    /** How roomy inbox rows are: "comfortable", "default", "compact" or "minimal". */
+    val density = MutableStateFlow(sp.getString("density", "default") ?: "default")
+    fun setDensity(d: String) { density.value = d; sp.edit().putString("density", d).apply() }
+
+    /** Accounts opened up in the menu (the rest show only their name, so folders don't fill the menu). */
+    val expanded = MutableStateFlow(sp.getStringSet("expanded_accounts", emptySet())!!.toSet())
+    fun toggleExpanded(accountId: String) {
+        val now = expanded.value.let { if (accountId in it) it - accountId else it + accountId }
+        expanded.value = now
+        sp.edit().putStringSet("expanded_accounts", now).apply()
+    }
+
     fun setPush(on: Boolean) { push.value = on; sp.edit().putBoolean("push", on).apply() }
     fun setTheme(mode: String) { theme.value = mode; sp.edit().putString("theme", mode).apply() }
 }
