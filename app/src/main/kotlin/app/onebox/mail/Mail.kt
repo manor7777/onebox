@@ -226,7 +226,7 @@ object Mail {
         } catch (e: Exception) {
             messages.tryEmit(Imap.friendly(e))
         } finally {
-            if (!quiet) loadingFolder.value = null
+            loadingFolder.value = null
         }
     }
 
@@ -270,7 +270,7 @@ object Mail {
             }.awaitAll()
             folderLists.update { it + (ref.key to parts.flatten().sortedByDescending { m -> m.date }) }
         } finally {
-            loadingFolder.value = null
+            if (!quiet) loadingFolder.value = null
         }
     }
 
