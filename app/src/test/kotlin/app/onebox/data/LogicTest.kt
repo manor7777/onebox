@@ -1,7 +1,9 @@
 package app.onebox.data
 
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotEquals
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import java.time.ZoneId
@@ -84,5 +86,23 @@ class LogicTest {
         val out = TextUtil.stripColorScheme(html)
         assertTrue(out, !out.contains("color-scheme", ignoreCase = true))
         assertTrue(out.contains("p{color:red}") && out.contains(">Hi</p>"))
+    }
+
+    @Test fun bodyCacheRoundTripsTrimsAndForgetsAccounts() {
+        val dir = kotlin.io.path.createTempDirectory("bodies").toFile()
+        val c = app.onebox.data.BodyCache(dir)
+        assertNull(c.get("acc1", "k1"))
+        c.put("acc1", "k1", app.onebox.mail.Body("<p>Hi</p>", null, listOf("a.pdf")))
+        c.put("acc2", "k1", app.onebox.mail.Body(null, "plain", emptyList()))
+        val b = c.get("acc1", "k1")!!
+        assertEquals("<p>Hi</p>", b.html); assertEquals(listOf("a.pdf"), b.attachments)
+        assertEquals("plain", c.get("acc2", "k1")!!.text)
+        assertEquals(2, c.count())
+        c.removeAccount("acc1")
+        assertFalse(c.has("acc1", "k1")); assertTrue(c.has("acc2", "k1"))
+        for (i in 0 until 5) c.put("acc2", "m$i", app.onebox.mail.Body(null, "x$i", emptyList()))
+        c.trim(3); assertEquals(3, c.count())
+        c.clear(); assertEquals(0, c.count())
+        dir.deleteRecursively()
     }
 }

@@ -178,6 +178,40 @@ fun SettingsScreen(onBack: () -> Unit, onAddAccount: () -> Unit) {
                     }
                 }
 
+                Section("Offline mail") {
+                    val size by Mail.prefs.cacheSize.collectAsStateWithLifecycle()
+                    var stats by remember { mutableIntStateOf(0) }
+                    val (count, bytes) = remember(stats, tick) { if (Mail.isReady()) Mail.bodies.count() to Mail.bodies.bytes() else 0 to 0L }
+                    Text(
+                        "Onebox keeps the newest messages of each account on this phone, so they open instantly and without a connection. " +
+                            "The newest ${Mail.FIRST_BATCH} are saved first; the rest follow quietly in the background.",
+                        style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                    Text("Messages kept per account", fontWeight = FontWeight.SemiBold)
+                    Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        listOf(10, 25, 50, 100, 200).forEach { n ->
+                            GlassChip(hz, size == n, "$n") {
+                                Mail.prefs.setCacheSize(n)
+                                Mail.accounts.value.forEach { Mail.prefetchBodies(it) }
+                            }
+                        }
+                    }
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Text(
+                            "$count message${if (count == 1) "" else "s"} stored · ${"%.1f".format(bytes / 1_048_576.0)} MB",
+                            Modifier.weight(1f), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                        GlassSmallButton("Clear", color = MaterialTheme.colorScheme.error) {
+                            Mail.clearBodyCache(); stats++
+                            Mail.accounts.value.forEach { Mail.prefetchBodies(it) }
+                        }
+                    }
+                    Text(
+                        "Stored in Onebox's private storage; nothing is saved to your gallery or backups. Larger sizes use more space and data.",
+                        style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+
                 Section("Images") {
                     val always by Mail.prefs.imagesAlways.collectAsStateWithLifecycle()
                     val trusted by Mail.prefs.trustedSenders.collectAsStateWithLifecycle()
