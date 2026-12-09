@@ -60,7 +60,7 @@ A connection to each mail server stays open (IMAP `IDLE`), so the server tells O
 <td valign="top">
 
 ### 🔔 Gmail-style notifications
-High-priority alerts with sound, vibration and a pop-up, also while the app is open. Sender picture, subject and preview, with **Mark as read**, **Archive** and an inline **Reply** that sends straight from the notification. Several mails bundle into one summary. The lock screen only shows "New email".
+High-priority alerts with sound, vibration and a pop-up, also while the app is open. Sender picture, subject and preview, with **Mark as read**, **Archive** and an inline **Reply** that sends straight from the notification (as background work, so it still goes out if you leave it a moment). Several mails bundle into one summary. The lock screen only shows "New email".
 
 </td>
 <td valign="top">
@@ -153,8 +153,9 @@ For reliable push, set **Settings → Apps → Onebox → Battery → Unrestrict
 ## Privacy and permissions
 
 - No analytics, no tracking, no accounts with us. Onebox only talks to your own mail servers (and GitHub, if you tap *Check for updates*).
-- Remote images are blocked by default, and JavaScript is always off in emails.
-- Cached mail lives in the app's private storage. Nothing is saved to your gallery or backups.
+- Remote content is blocked by default: JavaScript is always off, and a content policy stops emails fetching styles, fonts, frames or images from the web until you tap **Show images**. Links only open when you tap them, and only web and mail links.
+- Cached mail lives in the app's private storage (readable only by Onebox, but not separately encrypted; your passwords are, with a Keystore key). Nothing is saved to your gallery or backups.
+- Replies go to the sender's `Reply-To` address when there is one, and keep the conversation threaded. **Reply all** leaves out your own address.
 
 | Permission | Why |
 |---|---|
@@ -175,7 +176,7 @@ Requires Android 12 or newer.
 
 ## Building and releasing
 
-- Every push runs the *Build APK* workflow: unit tests, then a release APK signed with the release key, uploaded as an artifact. Without the signing secrets it only checks that the code compiles and publishes nothing: there are never debug-signed APKs, so every APK installs over the last one.
+- Every push runs the *Build APK* workflow. On `main` and on manual runs: unit tests, then a release APK signed with the release key, uploaded as an artifact. Other branches only run the tests and a compile check, and never see the signing secrets. Without the signing secrets it only checks that the code compiles and publishes nothing: there are never debug-signed APKs, so every APK installs over the last one.
 - A *Smoke test* workflow launches the app on an emulator in light and dark mode and fails on a crash.
 - To publish a release: **Actions → Build APK → Run workflow**, tick **release**. Version = `0.1.<run number>`.
 - Signing uses the repository secrets `KEYSTORE_B64` (base64 of the `.jks`), `KEYSTORE_PASSWORD`, `KEY_ALIAS` and `KEY_PASSWORD`. Keep a backup of the keystore: Android only accepts updates signed with the same key.

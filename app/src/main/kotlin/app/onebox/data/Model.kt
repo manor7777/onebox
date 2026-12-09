@@ -49,6 +49,10 @@ data class MailItem(
     val flagged: Boolean = false,
     val snippet: String? = null,
     val messageId: String? = null,
+    /** Plain addresses (comma separated) of the To and Cc recipients, and of the Reply-To, for Reply and Reply all. */
+    val toAddrs: String = "",
+    val ccAddrs: String = "",
+    val replyTo: String = "",
 ) {
     val key get() = keyOf(accountId, folder, uid)
 

@@ -9,12 +9,17 @@ on:
         type: boolean
         default: false
 
+# Read-only by default. Only the release job below may write (to publish the GitHub Release).
 permissions:
-  contents: write
+  contents: read
 
 jobs:
   build:
     runs-on: ubuntu-latest
+    env:
+      # The release signing key is only handed to manual runs and to main. A build of any other pushed branch
+      # only compiles and tests, so a branch can never obtain an APK signed with the release key.
+      CAN_SIGN: ${{ github.event_name == 'workflow_dispatch' || github.ref == 'refs/heads/main' }}
     steps:
       - uses: actions/checkout@v4
       - name: Guard - no install permission or installer (Google Play Protect)
@@ -29,7 +34,11 @@ jobs:
       - uses: gradle/actions/setup-gradle@v4
       - name: Unit tests
         run: ./gradlew testDebugUnitTest -PbuildNumber=${{ github.run_number }}
+      - name: Compile check (branch builds are not signed)
+        if: env.CAN_SIGN != 'true'
+        run: ./gradlew assembleDebug -PbuildNumber=${{ github.run_number }}
       - name: Signing key
+        if: env.CAN_SIGN == 'true'
         env:
           B64: ${{ secrets.KEYSTORE_B64 }}
           STORE_PW: ${{ secrets.KEYSTORE_PASSWORD }}
@@ -49,23 +58,38 @@ jobs:
             echo "SIGNED=false" >> "$GITHUB_ENV"
           fi
       - name: Assemble release APK
+        if: env.CAN_SIGN == 'true'
         run: ./gradlew assembleRelease -PbuildNumber=${{ github.run_number }}
       - name: Stop if unsigned
-        if: env.SIGNED == 'false'
+        if: env.CAN_SIGN == 'true' && env.SIGNED == 'false'
         run: |
           echo "::error::Signing secrets missing (KEYSTORE_B64, KEYSTORE_PASSWORD, KEY_ALIAS, KEY_PASSWORD). The code compiled, but no APK is published unless it is signed with the release key."
           exit 1
       - name: Name the APK
+        if: env.CAN_SIGN == 'true'
         run: mv app/build/outputs/apk/release/*.apk "app/build/outputs/apk/release/onebox-0.1.${{ github.run_number }}.apk"
       - uses: actions/upload-artifact@v4
+        if: env.CAN_SIGN == 'true'
         with:
           name: onebox-0.1.${{ github.run_number }}
           path: app/build/outputs/apk/release/*.apk
+
+  release:
+    needs: build
+    if: github.event_name == 'workflow_dispatch' && inputs.release
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: onebox-0.1.${{ github.run_number }}
+          path: apk
       - name: Publish release
-        if: github.event_name == 'workflow_dispatch' && inputs.release
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          gh release create "v0.1.${{ github.run_number }}" app/build/outputs/apk/release/*.apk \
+          gh release create "v0.1.${{ github.run_number }}" apk/*.apk \
             --title "Onebox 0.1.${{ github.run_number }}" \
             --notes "$(git log -1 --pretty=%B)" --target "$GITHUB_SHA"

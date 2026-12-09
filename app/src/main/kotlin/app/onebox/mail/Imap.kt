@@ -25,7 +25,7 @@ import javax.mail.internet.InternetAddress
 import javax.mail.internet.MimeMessage
 
 /** Text of a message for the reader. */
-data class Body(val html: String?, val text: String?, val attachments: List<String>) {
+data class Body(val html: String?, val text: String?, val attachments: List<String>, val references: String = "") {
     val plain: String get() = text ?: html?.let(TextUtil::htmlToText).orEmpty()
 }
 
@@ -93,6 +93,7 @@ object Imap {
     fun item(a: Account, folder: IMAPFolder, m: IMAPMessage): MailItem {
         val from = m.from?.firstOrNull() as? InternetAddress
         val to = m.getRecipients(Message.RecipientType.TO)?.joinToString(", ") { (it as? InternetAddress)?.let { x -> x.personal ?: x.address } ?: it.toString() }.orEmpty()
+        fun addrs(list: Array<out javax.mail.Address>?) = list?.mapNotNull { (it as? InternetAddress)?.address?.takeIf { x -> x.isNotBlank() } }?.joinToString(",").orEmpty()
         return MailItem(
             accountId = a.id, folder = folder.fullName, uid = folder.getUID(m),
             fromName = from?.personal?.takeIf { it.isNotBlank() } ?: from?.address ?: "(unknown sender)",
@@ -101,6 +102,9 @@ object Imap {
             date = (m.receivedDate ?: m.sentDate)?.time ?: 0L,
             seen = m.isSet(Flags.Flag.SEEN), flagged = m.isSet(Flags.Flag.FLAGGED),
             messageId = m.messageID,
+            toAddrs = runCatching { addrs(m.getRecipients(Message.RecipientType.TO)) }.getOrDefault(""),
+            ccAddrs = runCatching { addrs(m.getRecipients(Message.RecipientType.CC)) }.getOrDefault(""),
+            replyTo = runCatching { addrs(m.replyTo).substringBefore(',') }.getOrDefault(""),
         )
     }
 
@@ -126,7 +130,8 @@ object Imap {
             }
         }
         walk(m, 0)
-        return Body(html, text, files)
+        val refs = runCatching { m.getHeader("References", " ") }.getOrNull().orEmpty().trim()
+        return Body(html, text, files, refs)
     }
 
     private fun readText(p: Part): String = try {
@@ -148,9 +153,21 @@ object Imap {
         else {
             folder.copyMessages(msgs, dest)
             folder.setFlags(msgs, Flags(Flags.Flag.DELETED), true)
-            // UID EXPUNGE needs UIDPLUS; without it expunge the folder.
-            runCatching { folder.expunge(msgs) }.onFailure { folder.expunge() }
+            expunge(folder, msgs)
         }
+    }
+
+    /**
+     * Permanently removes [msgs], which must already be flagged \Deleted. With UIDPLUS only they are expunged. Without
+     * it a plain EXPUNGE would also remove anything another client flagged \Deleted, so that only happens when
+     * [msgs] are the only flagged messages; otherwise they stay flagged (the next client to expunge removes them).
+     */
+    fun expunge(folder: IMAPFolder, msgs: Array<Message>) {
+        val store = folder.store as IMAPStore
+        if (store.hasCapability("UIDPLUS")) { folder.expunge(msgs); return }
+        val flagged = folder.search(javax.mail.search.FlagTerm(Flags(Flags.Flag.DELETED), true))
+        val mine = msgs.map { it.messageNumber }.toSet()
+        if (flagged.all { it.messageNumber in mine }) folder.expunge()
     }
 
     private fun smtpProps(a: Account) = Properties().apply {
@@ -170,7 +187,7 @@ object Imap {
         session.getTransport(if (a.smtpSsl) "smtps" else "smtp").apply { connect(a.smtpHost, a.smtpPort, a.username, password); close() }
     }
 
-    fun buildMessage(a: Account, to: String, cc: String, subject: String, text: String, inReplyTo: String?): MimeMessage {
+    fun buildMessage(a: Account, to: String, cc: String, subject: String, text: String, inReplyTo: String?, references: String? = null): MimeMessage {
         val session = Session.getInstance(smtpProps(a))
         return MimeMessage(session).apply {
             setFrom(if (a.name.isNotBlank()) InternetAddress(a.email, a.name, "UTF-8") else InternetAddress(a.email))
@@ -179,7 +196,7 @@ object Imap {
             setSubject(subject, "UTF-8")
             setText(text, "UTF-8")
             sentDate = Date()
-            if (!inReplyTo.isNullOrBlank()) { setHeader("In-Reply-To", inReplyTo); setHeader("References", inReplyTo) }
+            if (!inReplyTo.isNullOrBlank()) { setHeader("In-Reply-To", inReplyTo); setHeader("References", references?.takeIf { it.isNotBlank() } ?: inReplyTo) }
             saveChanges()
         }
     }

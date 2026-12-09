@@ -8,6 +8,8 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.Json
 import java.io.File
+import java.nio.file.Files
+import java.nio.file.StandardCopyOption
 import java.security.KeyStore
 import javax.crypto.Cipher
 import javax.crypto.KeyGenerator
@@ -70,7 +72,7 @@ class Store(ctx: Context) {
     private fun writeAtomic(f: File, text: String) {
         val tmp = File(f.parentFile, f.name + ".tmp")
         tmp.writeText(text)
-        tmp.renameTo(f)
+        Files.move(tmp.toPath(), f.toPath(), StandardCopyOption.REPLACE_EXISTING, StandardCopyOption.ATOMIC_MOVE)
     }
 
     fun accounts(): List<Account> = synchronized(lock) { readAccounts().accounts }
@@ -145,6 +147,10 @@ class Prefs(ctx: Context) {
         expanded.value = now
         sp.edit().putStringSet("expanded_accounts", now).apply()
     }
+
+    /** Secret carried by our own notification intents, so another app can't make the exported activity open a message. */
+    val launchToken: String = sp.getString("launch_token", null)
+        ?: java.util.UUID.randomUUID().toString().also { sp.edit().putString("launch_token", it).apply() }
 
     fun setPush(on: Boolean) { push.value = on; sp.edit().putBoolean("push", on).apply() }
     fun setTheme(mode: String) { theme.value = mode; sp.edit().putString("theme", mode).apply() }
