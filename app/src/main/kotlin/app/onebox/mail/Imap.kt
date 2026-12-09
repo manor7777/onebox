@@ -130,7 +130,7 @@ object Imap {
             }
         }
         walk(m, 0)
-        val refs = runCatching { m.getHeader("References", " ") }.getOrNull().orEmpty().trim()
+        val refs = runCatching { m.getHeader("References")?.firstOrNull() }.getOrNull().orEmpty().trim()
         return Body(html, text, files, refs)
     }
 
