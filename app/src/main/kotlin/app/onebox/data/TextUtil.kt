@@ -53,6 +53,21 @@ object TextUtil {
         }
     }
 
+    /** The list's section headings: Today, Yesterday, a weekday within the last week, then a date. */
+    fun dayLabel(epochMs: Long, now: Long = System.currentTimeMillis(), zone: ZoneId = ZoneId.systemDefault(), locale: Locale = Locale.getDefault()): String {
+        if (epochMs <= 0) return "Older"
+        val d = Instant.ofEpochMilli(epochMs).atZone(zone).toLocalDate()
+        val n = Instant.ofEpochMilli(now).atZone(zone).toLocalDate()
+        val days = java.time.temporal.ChronoUnit.DAYS.between(d, n)
+        return when {
+            days <= 0L -> "Today"
+            days == 1L -> "Yesterday"
+            days < 7L -> d.format(DateTimeFormatter.ofPattern("EEEE", locale))
+            d.year == n.year -> d.format(DateTimeFormatter.ofPattern("d MMMM", locale))
+            else -> d.format(DateTimeFormatter.ofPattern("d MMMM yyyy", locale))
+        }
+    }
+
     fun fullDate(epochMs: Long, zone: ZoneId = ZoneId.systemDefault(), locale: Locale = Locale.getDefault()): String =
         if (epochMs <= 0) "" else Instant.ofEpochMilli(epochMs).atZone(zone)
             .format(DateTimeFormatter.ofLocalizedDateTime(FormatStyle.MEDIUM, FormatStyle.SHORT).withLocale(locale))
