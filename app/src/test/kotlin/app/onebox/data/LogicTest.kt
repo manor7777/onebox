@@ -72,4 +72,12 @@ class LogicTest {
         assertEquals("RE: Hello", TextUtil.replySubject("RE: Hello"))
         assertEquals("Fwd: Hello", TextUtil.forwardSubject("Hello"))
     }
+
+    @Test fun stripsDarkModeDeclarations() {
+        val html = "<head><meta name=\"color-scheme\" content=\"light dark\"><meta name='supported-color-schemes' content='light dark'>" +
+            "<style>:root{color-scheme: light dark; supported-color-schemes: light dark;} p{color:red}</style></head><p style=\"color-scheme:light\">Hi</p>"
+        val out = TextUtil.stripColorScheme(html)
+        assertTrue(out, !out.contains("color-scheme", ignoreCase = true))
+        assertTrue(out.contains("p{color:red}") && out.contains(">Hi</p>"))
+    }
 }

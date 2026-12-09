@@ -72,5 +72,14 @@ object TextUtil {
     fun plainToHtml(text: String) = "<div style=\"white-space:pre-wrap;word-wrap:break-word\">" +
         links.replace(escapeHtml(text)) { "<a href=\"${it.value}\">${it.value}</a>" } + "</div>"
 
+    private val colorSchemeMeta = Regex("(?i)<meta[^>]+name\\s*=\\s*[\"']?(color-scheme|supported-color-schemes)[\"']?[^>]*>")
+    private val colorSchemeCss = Regex("(?i)(supported-)?color-scheme\\s*:\\s*[^;\"'}]*;?")
+
+    /**
+     * Removes a mail's "I support dark mode" declarations. WebView won't darken a page that declares them, but most
+     * mail that does still shows light backgrounds, so in dark mode Onebox darkens every mail itself.
+     */
+    fun stripColorScheme(html: String) = html.replace(colorSchemeMeta, "").replace(colorSchemeCss, "")
+
     fun looksLikeEmail(s: String) = Regex("^[^@\\s]+@[^@\\s]+\\.[^@\\s]+$").matches(s.trim())
 }

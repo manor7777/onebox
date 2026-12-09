@@ -99,6 +99,15 @@ class Prefs(ctx: Context) {
     /** "system", "light", "dark" or "black". */
     val theme = MutableStateFlow(sp.getString("theme", "system") ?: "system")
 
+    /** What a swipe does in the inbox: "archive", "read" (toggle read/unread), "delete" or "none". */
+    val swipeLeft = MutableStateFlow(sp.getString("swipe_left", "archive") ?: "archive")
+    val swipeRight = MutableStateFlow(sp.getString("swipe_right", "archive") ?: "archive")
+
+    fun setSwipe(right: Boolean, action: String) {
+        (if (right) swipeRight else swipeLeft).value = action
+        sp.edit().putString(if (right) "swipe_right" else "swipe_left", action).apply()
+    }
+
     fun setPush(on: Boolean) { push.value = on; sp.edit().putBoolean("push", on).apply() }
     fun setTheme(mode: String) { theme.value = mode; sp.edit().putString("theme", mode).apply() }
 }

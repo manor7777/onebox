@@ -9,6 +9,9 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Star
 import androidx.compose.material.icons.outlined.Archive
+import androidx.compose.material.icons.outlined.Delete
+import androidx.compose.material.icons.outlined.MarkEmailRead
+import androidx.compose.material.icons.outlined.MarkEmailUnread
 import androidx.compose.material.icons.outlined.Edit
 import androidx.compose.material.icons.outlined.Menu
 import androidx.compose.material.icons.outlined.PersonAdd
@@ -53,6 +56,8 @@ fun InboxScreen(
     val items = if (folder == null) inbox else lists[folder.key].orEmpty()
     val busy = if (folder == null) refreshing else loading == folder.key
     val multi = accounts.size > 1
+    val swipeLeft by Mail.prefs.swipeLeft.collectAsStateWithLifecycle()
+    val swipeRight by Mail.prefs.swipeRight.collectAsStateWithLifecycle()
 
     LaunchedEffect(folder) { if (folder != null) Mail.loadFolder(folder) }
 
@@ -105,9 +110,9 @@ fun InboxScreen(
                         }
                         else -> items(items, key = { it.key }) { m ->
                             val acct = byId[m.accountId]
-                            if (folder == null) SwipeToArchive(onArchive = { scope.launch { Mail.archive(m) } }) {
-                                MailRow(m, acct, showAccount = multi) { onOpen(m) }
-                            } else MailRow(m, acct, showAccount = false) { onOpen(m) }
+                            SwipeActions(m, inInbox = folder == null, left = swipeLeft, right = swipeRight) {
+                                MailRow(m, acct, showAccount = multi && folder == null) { onOpen(m) }
+                            }
                         }
                     }
                 }
@@ -121,20 +126,55 @@ fun InboxScreen(
     }
 }
 
+/** Swipe actions, chosen in Settings. Archive only applies in the inbox; elsewhere it does nothing. */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-private fun SwipeToArchive(onArchive: () -> Unit, content: @Composable () -> Unit) {
+private fun SwipeActions(m: MailItem, inInbox: Boolean, left: String, right: String, content: @Composable () -> Unit) {
+    val scope = rememberCoroutineScope()
+    fun effective(a: String) = if (a == "archive" && !inInbox) "none" else a
+    val l = effective(left); val r = effective(right)
+    val item by rememberUpdatedState(m)
+    // The state's callback is created once; read the current settings through these.
+    val curL by rememberUpdatedState(l)
+    val curR by rememberUpdatedState(r)
     val state = rememberSwipeToDismissBoxState(confirmValueChange = { v ->
-        if (v != SwipeToDismissBoxValue.Settled) { onArchive(); true } else false
+        val action = when (v) {
+            SwipeToDismissBoxValue.StartToEnd -> curR
+            SwipeToDismissBoxValue.EndToStart -> curL
+            SwipeToDismissBoxValue.Settled -> return@rememberSwipeToDismissBoxState false
+        }
+        when (action) {
+            "archive" -> { scope.launch { Mail.archive(item) }; true }
+            "delete" -> { scope.launch { Mail.delete(item) }; true }
+            // Read/unread keeps the row: let it spring back.
+            "read" -> { scope.launch { Mail.setSeen(item, !item.seen) }; false }
+            else -> false
+        }
     })
     SwipeToDismissBox(
         state = state,
+        enableDismissFromStartToEnd = r != "none",
+        enableDismissFromEndToStart = l != "none",
         backgroundContent = {
             val start = state.dismissDirection == SwipeToDismissBoxValue.StartToEnd
-            Box(
-                Modifier.fillMaxSize().clip(RoundedCornerShape(22.dp)).background(MaterialTheme.colorScheme.primaryContainer).padding(horizontal = 24.dp),
-                contentAlignment = if (start) Alignment.CenterStart else Alignment.CenterEnd,
-            ) { Icon(Icons.Outlined.Archive, "Archive", tint = MaterialTheme.colorScheme.onPrimaryContainer) }
+            val action = if (start) r else l
+            val (icon, label) = when (action) {
+                "archive" -> Icons.Outlined.Archive to "Archive"
+                "delete" -> Icons.Outlined.Delete to "Delete"
+                "read" -> (if (m.seen) Icons.Outlined.MarkEmailUnread else Icons.Outlined.MarkEmailRead) to (if (m.seen) "Mark unread" else "Mark read")
+                else -> null to ""
+            }
+            val bg = if (action == "delete") MaterialTheme.colorScheme.errorContainer else MaterialTheme.colorScheme.primaryContainer
+            val fg = if (action == "delete") MaterialTheme.colorScheme.onErrorContainer else MaterialTheme.colorScheme.onPrimaryContainer
+            Row(
+                Modifier.fillMaxSize().clip(RoundedCornerShape(22.dp)).background(bg).padding(horizontal = 24.dp),
+                horizontalArrangement = if (start) Arrangement.Start else Arrangement.End, verticalAlignment = Alignment.CenterVertically,
+            ) {
+                if (icon != null) {
+                    Icon(icon, null, tint = fg)
+                    Text(label, Modifier.padding(start = 10.dp), color = fg, fontWeight = FontWeight.SemiBold)
+                }
+            }
         },
     ) { content() }
 }
@@ -166,43 +206,52 @@ fun AccountTag(a: Account, modifier: Modifier = Modifier) {
 }
 
 /**
- * One message, Gmail-style: avatar, sender, subject and snippet; bold while unread. In the unified inbox a stripe in
- * the account's colour runs down the left edge and the account's tag sits by the date, so you can tell accounts apart.
+ * One message, Gmail-style. Unread: bold sender and subject, bright text, a dot and a raised card. Read: plain, dimmer
+ * text on a flatter card. In the unified inbox a short rounded bar in the account's colour sits inside the card's left
+ * edge and the account's tag sits by the date, so you can tell accounts apart.
  */
 @Composable
 fun MailRow(m: MailItem, account: Account?, showAccount: Boolean, onClick: () -> Unit) {
     val unread = !m.seen
+    val cs = MaterialTheme.colorScheme
     val shape = RoundedCornerShape(22.dp)
-    val bg = if (unread) MaterialTheme.colorScheme.surfaceContainerHigh else MaterialTheme.colorScheme.surfaceContainer
+    val bg = if (unread) cs.surfaceContainerHigh else cs.surfaceContainerLow
+    val main = if (unread) cs.onSurface else cs.onSurface.copy(alpha = 0.72f)
+    val sub = if (unread) cs.onSurfaceVariant else cs.onSurfaceVariant.copy(alpha = 0.75f)
     Row(
         Modifier.fillMaxWidth().clip(shape).background(bg).tap(onClick).height(IntrinsicSize.Min),
+        verticalAlignment = Alignment.CenterVertically,
     ) {
-        Box(Modifier.width(4.dp).fillMaxHeight().background(if (showAccount && account != null) Color(account.color) else Color.Transparent))
-        Row(Modifier.weight(1f).padding(start = 10.dp, end = 14.dp, top = 12.dp, bottom = 12.dp)) {
+        // Account marker: inset and rounded, so the card's corners don't cut it.
+        Box(
+            Modifier.padding(start = 7.dp).width(4.dp).fillMaxHeight().padding(vertical = 18.dp).clip(CircleShape)
+                .background(if (showAccount && account != null) Color(account.color) else Color.Transparent),
+        )
+        Row(Modifier.weight(1f).padding(start = 7.dp, end = 14.dp, top = 12.dp, bottom = 12.dp)) {
             Avatar(m.fromName, m.fromAddr)
             Column(Modifier.padding(start = 12.dp).weight(1f)) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Text(
-                        m.fromName, Modifier.weight(1f), maxLines = 1, overflow = TextOverflow.Ellipsis,
-                        fontWeight = if (unread) FontWeight.Bold else FontWeight.Medium, style = MaterialTheme.typography.titleSmall,
+                        m.fromName, Modifier.weight(1f), maxLines = 1, overflow = TextOverflow.Ellipsis, color = main,
+                        fontWeight = if (unread) FontWeight.Bold else FontWeight.Normal, style = MaterialTheme.typography.titleSmall,
                     )
                     if (showAccount && account != null) AccountTag(account, Modifier.padding(start = 6.dp))
                     Text(
                         TextUtil.listDate(m.date), Modifier.padding(start = 8.dp), style = MaterialTheme.typography.labelMedium,
                         fontWeight = if (unread) FontWeight.Bold else FontWeight.Normal,
-                        color = if (unread) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
+                        color = if (unread) cs.primary else sub,
                     )
                 }
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Text(
-                        m.subject, Modifier.weight(1f), maxLines = 1, overflow = TextOverflow.Ellipsis,
+                        m.subject, Modifier.weight(1f), maxLines = 1, overflow = TextOverflow.Ellipsis, color = main,
                         fontWeight = if (unread) FontWeight.SemiBold else FontWeight.Normal, style = MaterialTheme.typography.bodyMedium,
                     )
                     if (m.flagged) Icon(Icons.Filled.Star, "Starred", Modifier.padding(start = 6.dp).size(16.dp), tint = Color(0xFFF4B400))
+                    if (unread) Box(Modifier.padding(start = 8.dp).size(8.dp).clip(CircleShape).background(cs.primary))
                 }
                 if (!m.snippet.isNullOrBlank()) Text(
-                    m.snippet, maxLines = 1, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    m.snippet, maxLines = 1, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.bodySmall, color = sub,
                 )
             }
         }
