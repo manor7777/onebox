@@ -1,0 +1,69 @@
+name: Build APK
+on:
+  push:
+    branches: ["**"]
+  workflow_dispatch:
+    inputs:
+      release:
+        description: "Publish a GitHub Release with the signed APK (what Check for updates offers)"
+        type: boolean
+        default: false
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Guard - no install permission or installer (Google Play Protect)
+        run: |
+          # Play Protect flags sideloaded apps that can install packages (learned on Firsthand). Updates open the APK in the browser instead.
+          if grep -rnE "REQUEST_INSTALL_PACKAGES|PackageInstaller|canRequestPackageInstalls|MANAGE_UNKNOWN_APP_SOURCES" app/src; then
+            echo "::error::Onebox must not declare the install permission or install packages itself. See CLAUDE.md."
+            exit 1
+          fi
+      - uses: actions/setup-java@v4
+        with: { distribution: temurin, java-version: 17 }
+      - uses: gradle/actions/setup-gradle@v4
+      - name: Unit tests
+        run: ./gradlew testDebugUnitTest -PbuildNumber=${{ github.run_number }}
+      - name: Signing key
+        env:
+          B64: ${{ secrets.KEYSTORE_B64 }}
+          STORE_PW: ${{ secrets.KEYSTORE_PASSWORD }}
+          KEY_AL: ${{ secrets.KEY_ALIAS }}
+          KEY_PW: ${{ secrets.KEY_PASSWORD }}
+        run: |
+          if [ -n "$B64" ]; then
+            echo "$B64" | base64 -d > "$RUNNER_TEMP/release.jks"
+            {
+              echo "KEYSTORE_PATH=$RUNNER_TEMP/release.jks"
+              echo "KEYSTORE_PASSWORD=$STORE_PW"
+              echo "KEY_ALIAS=$KEY_AL"
+              echo "KEY_PASSWORD=${KEY_PW:-$STORE_PW}"
+            } >> "$GITHUB_ENV"
+          else
+            echo "::warning::No signing secrets set: this APK is debug-signed and can't update a release build."
+          fi
+      - name: Assemble release APK
+        run: ./gradlew assembleRelease -PbuildNumber=${{ github.run_number }}
+      - name: Name the APK
+        run: mv app/build/outputs/apk/release/*.apk "app/build/outputs/apk/release/onebox-0.1.${{ github.run_number }}.apk"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: onebox-0.1.${{ github.run_number }}
+          path: app/build/outputs/apk/release/*.apk
+      - name: Publish release
+        if: github.event_name == 'workflow_dispatch' && inputs.release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          if [ -z "$KEYSTORE_PATH" ]; then
+            echo "::error::Refusing to release a debug-signed APK: set the KEYSTORE_* secrets."
+            exit 1
+          fi
+          gh release create "v0.1.${{ github.run_number }}" app/build/outputs/apk/release/*.apk \
+            --title "Onebox 0.1.${{ github.run_number }}" \
+            --notes "$(git log -1 --pretty=%B)" --target "$GITHUB_SHA"

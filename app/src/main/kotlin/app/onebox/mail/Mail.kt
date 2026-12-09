@@ -1,0 +1,339 @@
+package app.onebox.mail
+
+import android.content.Context
+import app.onebox.data.Account
+import app.onebox.data.Baseline
+import app.onebox.data.CacheFile
+import app.onebox.data.FolderInfo
+import app.onebox.data.FolderKind
+import app.onebox.data.FolderRef
+import app.onebox.data.MailItem
+import app.onebox.data.Prefs
+import app.onebox.data.PushStatus
+import app.onebox.data.Store
+import app.onebox.data.TextUtil
+import app.onebox.push.Notifier
+import com.sun.mail.imap.IMAPFolder
+import com.sun.mail.imap.IMAPMessage
+import com.sun.mail.imap.IMAPStore
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.flow.MutableSharedFlow
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.SharingStarted
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.stateIn
+import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import java.util.concurrent.ConcurrentHashMap
+import javax.mail.Flags
+import javax.mail.Folder
+import javax.mail.FolderClosedException
+import javax.mail.Message
+import javax.mail.StoreClosedException
+
+/**
+ * Everything the app knows about mail: accounts, the unified inbox (every account's INBOX merged, newest first),
+ * folder lists, and the push status of each account. The UI, the push service and notification actions all go
+ * through here. Blocking IMAP work runs on [Dispatchers.IO].
+ */
+object Mail {
+    lateinit var app: Context; private set
+    lateinit var store: Store; private set
+    lateinit var prefs: Prefs; private set
+    val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+
+    val accounts = MutableStateFlow<List<Account>>(emptyList())
+    private val inboxes = MutableStateFlow<Map<String, List<MailItem>>>(emptyMap())
+    /** The unified inbox. */
+    val inbox: StateFlow<List<MailItem>> = inboxes.map { m -> m.values.flatten().sortedByDescending { it.date } }
+        .stateIn(scope, SharingStarted.Eagerly, emptyList())
+    val folders = MutableStateFlow<Map<String, List<FolderInfo>>>(emptyMap())
+    /** Other folders, loaded when opened from the drawer. Key: [FolderRef.key]. */
+    val folderLists = MutableStateFlow<Map<String, List<MailItem>>>(emptyMap())
+    val status = MutableStateFlow<Map<String, PushStatus>>(emptyMap())
+    val refreshing = MutableStateFlow(false)
+    val loadingFolder = MutableStateFlow<String?>(null)
+    /** One-off messages for the user (shown as a toast). */
+    val messages = MutableSharedFlow<String>(extraBufferCapacity = 8)
+
+    private val baselines = ConcurrentHashMap<String, Baseline>()
+    private val syncLocks = ConcurrentHashMap<String, Any>()
+    private val uiStores = ConcurrentHashMap<String, IMAPStore>()
+    private val uiLocks = ConcurrentHashMap<String, Any>()
+
+    fun init(ctx: Context) {
+        if (::app.isInitialized) return
+        app = ctx.applicationContext
+        store = Store(app)
+        prefs = Prefs(app)
+        accounts.value = store.accounts()
+        val c = store.loadCache()
+        val ids = accounts.value.map { it.id }.toSet()
+        inboxes.value = c.inbox.filterKeys { it in ids }
+        folders.value = c.folders.filterKeys { it in ids }
+        baselines.putAll(c.baselines.filterKeys { it in ids })
+    }
+
+    fun account(id: String) = accounts.value.firstOrNull { it.id == id }
+    fun password(a: Account): String = store.password(a.id) ?: error("No password saved for ${a.email}. Remove and add the account again.")
+
+    private fun persist() {
+        store.saveCache(CacheFile(inboxes.value, folders.value, HashMap(baselines)))
+    }
+
+    fun setStatus(accountId: String, s: PushStatus) = status.update { it + (accountId to s) }
+
+    fun find(key: String): MailItem? =
+        inbox.value.firstOrNull { it.key == key } ?: folderLists.value.values.asSequence().flatten().firstOrNull { it.key == key }
+
+    // ---------------------------------------------------------------- accounts
+
+    /** Signs in to IMAP and SMTP; saves the account only if both work. Returns an error sentence or null. */
+    suspend fun addAccount(a: Account, password: String): String? = withContext(Dispatchers.IO) {
+        try {
+            val s = Imap.connect(a, password)
+            val fl = try { Imap.folders(s) } finally { runCatching { s.close() } }
+            Imap.checkSmtp(a, password)
+            store.save(a, password)
+            accounts.value = store.accounts()
+            folders.update { it + (a.id to fl) }
+            persist()
+            null
+        } catch (e: Exception) {
+            Imap.friendly(e)
+        }
+    }
+
+    fun removeAccount(id: String) {
+        store.remove(id)
+        accounts.value = store.accounts()
+        inboxes.update { it - id }
+        folders.update { it - id }
+        folderLists.update { m -> m.filterKeys { !it.startsWith("$id\u0001") } }
+        status.update { it - id }
+        baselines.remove(id)
+        uiStores.remove(id)?.let { s -> scope.launch { runCatching { s.close() } } }
+        Notifier.cancelAccount(id)
+        scope.launch { persist() }
+    }
+
+    // ---------------------------------------------------------------- connections for the UI
+
+    /** Runs [block] on a cached, signed-in store for [a]; reconnects once if the connection had dropped. */
+    private fun <T> withStore(a: Account, block: (IMAPStore) -> T): T = synchronized(uiLocks.getOrPut(a.id) { Any() }) {
+        fun fresh(): IMAPStore = Imap.connect(a, password(a)).also { uiStores[a.id] = it }
+        var s = uiStores[a.id]?.takeIf { runCatching { it.isConnected }.getOrDefault(false) } ?: fresh()
+        try {
+            block(s)
+        } catch (e: Exception) {
+            if (e !is StoreClosedException && e !is FolderClosedException && e.cause !is java.io.IOException) throw e
+            runCatching { s.close() }
+            s = fresh()
+            block(s)
+        }
+    }
+
+    private fun <T> withFolder(a: Account, name: String, mode: Int, block: (IMAPStore, IMAPFolder) -> T): T = withStore(a) { s ->
+        val f = s.getFolder(name) as IMAPFolder
+        f.open(mode)
+        try { block(s, f) } finally { runCatching { if (f.isOpen) f.close(false) } }
+    }
+
+    // ---------------------------------------------------------------- inbox sync
+
+    /**
+     * Re-reads the newest messages of an account's open INBOX, keeps known snippets, reads snippets for the newest
+     * ones that lack them, and (with [notify]) posts a notification for unread mail newer than the baseline.
+     * Used both by pull-to-refresh and by the push connection after every IDLE wake-up.
+     */
+    fun syncOpenInbox(a: Account, f: IMAPFolder, notify: Boolean) = synchronized(syncLocks.getOrPut(a.id) { Any() }) {
+        val fetched = Imap.latest(f, a)
+        val known = inboxes.value[a.id].orEmpty().associateBy { it.key }
+        var items = fetched.map { it.copy(snippet = known[it.key]?.snippet) }
+        val uv = f.uidValidity
+        val bl = baselines[a.id]
+        val maxUid = items.maxOfOrNull { it.uid } ?: 0L
+        val fresh = if (bl == null || bl.uidValidity != uv) emptyList() else items.filter { it.uid > bl.maxUid && !it.seen }
+        baselines[a.id] = Baseline(uv, maxOf(if (bl?.uidValidity == uv) bl.maxUid else 0L, maxUid))
+        // Snippets for the newest messages (text parts only; attachments are not downloaded).
+        val need = items.take(25).filter { it.snippet == null }.map { it.uid }.toSet()
+        if (need.isNotEmpty()) {
+            val snips = HashMap<Long, String>()
+            for (uid in need) {
+                val m = runCatching { f.getMessageByUID(uid) }.getOrNull() ?: continue
+                snips[uid] = runCatching { Imap.snippetOf(m) }.getOrDefault("")
+            }
+            items = items.map { if (it.uid in snips) it.copy(snippet = snips[it.uid]) else it }
+        }
+        inboxes.update { it + (a.id to items) }
+        persist()
+        val byKey = items.associateBy { it.key }
+        if (notify) Notifier.newMail(a, fresh.mapNotNull { byKey[it.key] })
+        Notifier.dropStale(a.id, items)
+    }
+
+    fun isReady() = ::app.isInitialized
+
+    private fun refreshAccount(a: Account, notify: Boolean) {
+        withFolder(a, "INBOX", Folder.READ_ONLY) { s, f ->
+            syncOpenInbox(a, f, notify)
+            if (folders.value[a.id].isNullOrEmpty()) folders.update { it + (a.id to Imap.folders(s)) }
+        }
+    }
+
+    /** Pull-to-refresh, and the background fallback when the push service can't run. */
+    suspend fun refreshAll(notify: Boolean = false) = withContext(Dispatchers.IO) {
+        refreshing.value = true
+        try {
+            val errors = accounts.value.map { a ->
+                async {
+                    runCatching {
+                        refreshAccount(a, notify)
+                        runCatching { val s = withStore(a) { Imap.folders(it) }; folders.update { it + (a.id to s) } }
+                    }.exceptionOrNull()?.let { "${a.email}: ${Imap.friendly(it)}" }
+                }
+            }.awaitAll().filterNotNull()
+            persist()
+            errors.firstOrNull()?.let { messages.tryEmit(it) }
+        } finally {
+            refreshing.value = false
+        }
+    }
+
+    suspend fun loadFolder(ref: FolderRef) = withContext(Dispatchers.IO) {
+        val a = account(ref.accountId) ?: return@withContext
+        loadingFolder.value = ref.key
+        try {
+            val list = withFolder(a, ref.fullName, Folder.READ_ONLY) { _, f ->
+                val items = Imap.latest(f, a)
+                val known = folderLists.value[ref.key].orEmpty().associateBy { it.key }
+                items.mapIndexed { i, it ->
+                    val snip = known[it.key]?.snippet ?: if (i < 25) runCatching { f.getMessageByUID(it.uid)?.let(Imap::snippetOf) }.getOrNull() else null
+                    it.copy(snippet = snip)
+                }
+            }
+            folderLists.update { it + (ref.key to list) }
+        } catch (e: Exception) {
+            messages.tryEmit(Imap.friendly(e))
+        } finally {
+            loadingFolder.value = null
+        }
+    }
+
+    // ---------------------------------------------------------------- reading and actions
+
+    /** Downloads the message text and marks it read. */
+    suspend fun open(item: MailItem): Body = withContext(Dispatchers.IO) {
+        val a = account(item.accountId) ?: error("Account removed")
+        val body = withFolder(a, item.folder, Folder.READ_WRITE) { _, f ->
+            val m = f.getMessageByUID(item.uid) ?: error("This message is no longer on the server.")
+            val b = Imap.body(m)
+            if (!item.seen) m.setFlag(Flags.Flag.SEEN, true)
+            b
+        }
+        patch(item.key) { it.copy(seen = true, snippet = it.snippet ?: TextUtil.snippet(body.plain)) }
+        Notifier.cancel(item.key)
+        body
+    }
+
+    private fun patch(key: String, fn: (MailItem) -> MailItem) {
+        inboxes.update { m -> m.mapValues { (_, l) -> l.map { if (it.key == key) fn(it) else it } } }
+        folderLists.update { m -> m.mapValues { (_, l) -> l.map { if (it.key == key) fn(it) else it } } }
+        scope.launch { persist() }
+    }
+
+    private fun drop(key: String) {
+        inboxes.update { m -> m.mapValues { (_, l) -> l.filter { it.key != key } } }
+        folderLists.update { m -> m.mapValues { (_, l) -> l.filter { it.key != key } } }
+        Notifier.cancel(key)
+        scope.launch { persist() }
+    }
+
+    private fun folderOf(a: Account, s: IMAPStore, vararg kinds: FolderKind): FolderInfo? {
+        val list = folders.value[a.id].takeUnless { it.isNullOrEmpty() } ?: Imap.folders(s).also { fl -> folders.update { it + (a.id to fl) } }
+        for (k in kinds) list.firstOrNull { it.kind == k }?.let { return it }
+        return null
+    }
+
+    /** Runs an IMAP action on one message; the list is updated first and resynced if the action fails. */
+    private suspend fun act(item: MailItem, optimistic: () -> Unit, block: (IMAPStore, IMAPFolder, Message) -> Unit): Boolean = withContext(Dispatchers.IO) {
+        val a = account(item.accountId) ?: return@withContext false
+        optimistic()
+        try {
+            withFolder(a, item.folder, Folder.READ_WRITE) { s, f ->
+                val m = f.getMessageByUID(item.uid) ?: return@withFolder
+                block(s, f, m)
+            }
+            true
+        } catch (e: Exception) {
+            messages.tryEmit(Imap.friendly(e))
+            runCatching { refreshAccount(a, notify = false) }
+            false
+        }
+    }
+
+    /** Gmail: out of the inbox into All mail. Elsewhere: into the Archive folder (created if there is none). */
+    suspend fun archive(item: MailItem) = act(item, { drop(item.key) }) { s, f, m ->
+        val a = account(item.accountId)!!
+        val dest = (if (a.isGmail) folderOf(a, s, FolderKind.All, FolderKind.Archive) else folderOf(a, s, FolderKind.Archive))
+            ?.let { s.getFolder(it.fullName) }
+            ?: s.getFolder("Archive").also { if (!it.exists()) it.create(Folder.HOLDS_MESSAGES); folders.update { m2 -> m2 - a.id } }
+        if (dest.fullName == f.fullName) return@act
+        Imap.move(f, arrayOf(m), dest)
+    }
+
+    /** To Trash; in Trash (or with no Trash folder) it is deleted for good. */
+    suspend fun delete(item: MailItem) = act(item, { drop(item.key) }) { s, f, m ->
+        val a = account(item.accountId)!!
+        val trash = folderOf(a, s, FolderKind.Trash)
+        if (trash == null || trash.fullName == f.fullName) {
+            m.setFlag(Flags.Flag.DELETED, true)
+            runCatching { f.expunge(arrayOf(m)) }.onFailure { f.expunge() }
+        } else Imap.move(f, arrayOf(m), s.getFolder(trash.fullName))
+    }
+
+    suspend fun setSeen(item: MailItem, seen: Boolean) = act(item, { patch(item.key) { it.copy(seen = seen) }; if (seen) Notifier.cancel(item.key) }) { _, _, m ->
+        m.setFlag(Flags.Flag.SEEN, seen)
+    }
+
+    suspend fun setFlagged(item: MailItem, flagged: Boolean) = act(item, { patch(item.key) { it.copy(flagged = flagged) } }) { _, _, m ->
+        m.setFlag(Flags.Flag.FLAGGED, flagged)
+    }
+
+    /** Sends with SMTP, then saves a copy in Sent (Gmail does that itself). Returns an error sentence or null. */
+    suspend fun send(a: Account, to: String, cc: String, subject: String, text: String, inReplyTo: String?): String? = withContext(Dispatchers.IO) {
+        try {
+            val pw = password(a)
+            val msg = Imap.buildMessage(a, to, cc, subject, text, inReplyTo)
+            Imap.send(a, pw, msg)
+            if (!a.isGmail) runCatching {
+                withStore(a) { s ->
+                    val sent = folderOf(a, s, FolderKind.Sent) ?: return@withStore
+                    msg.setFlag(Flags.Flag.SEEN, true)
+                    s.getFolder(sent.fullName).appendMessages(arrayOf(msg))
+                }
+            }
+            null
+        } catch (e: Exception) {
+            Imap.friendly(e)
+        }
+    }
+
+    /** Called by notification actions, which only have the key. */
+    suspend fun byKey(key: String): MailItem? {
+        find(key)?.let { return it }
+        val (acc, folder, uid) = MailItem.parseKey(key) ?: return null
+        val a = account(acc) ?: return null
+        return withContext(Dispatchers.IO) {
+            runCatching {
+                withFolder(a, folder, Folder.READ_ONLY) { _, f -> (f.getMessageByUID(uid) as? IMAPMessage)?.let { Imap.item(a, f, it) } }
+            }.getOrNull()
+        }
+    }
+}

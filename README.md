@@ -1,0 +1,57 @@
+# Onebox
+
+A deliberately simple Android mail app. Add your accounts, and all their mail lands in **one unified inbox**. A hamburger menu holds each account's folders. New mail arrives **instantly** through IMAP IDLE push, not every 15 minutes.
+
+## Features
+
+- **One unified inbox** for every account, newest first. With more than one account, each message has a stripe in its account's colour and a small tag (the nickname you gave the account, e.g. *Work*, or the address), so you can always tell which account it came to. Opened messages and notifications say so too.
+- **Hamburger menu** (frosted glass): the unified Inbox, then each account's folders (Sent, Drafts, Starred, All mail / Archive, Spam, Trash and your own labels or folders), with a live/connecting dot per account.
+- **Instant push** over IMAP IDLE: a connection to each server stays open and the server tells Onebox the moment mail arrives. A notification follows within seconds, with **Archive** and **Mark read** buttons.
+- Read (remote images blocked until you tap *Show images*), reply, reply all, forward, compose, archive (swipe either way in the inbox), delete, star, mark unread. Pull to refresh.
+- Works with Gmail, iCloud, Yahoo, Fastmail, AOL and any IMAP/SMTP server.
+- Glass design in the style of Firsthand: Material You colours, frosted headers and buttons. Light, dark and pure black themes.
+
+## Signing in: app passwords
+
+Onebox does not offer "Sign in with Google". That needs a verified Google Cloud project, so Onebox signs in with an **app password** instead: a separate password just for Onebox, which you can revoke at any time. The *Add account* screen shows step-by-step instructions for your provider on Android, plus a button that opens its app-password page. For Gmail:
+
+1. On your phone open **Settings → Google → Manage your Google Account → Security** and turn on **2-Step Verification**.
+2. Open <https://myaccount.google.com/apppasswords> (or search "App passwords" in Manage your Google Account).
+3. Name it *Onebox* and tap **Create**.
+4. Copy the 16-letter password and paste it into Onebox. Spaces don't matter.
+
+Notes: work or school Google accounts may have app passwords disabled by their admin. Microsoft has switched off password sign-in for most Outlook.com / Hotmail accounts, so those may not work.
+
+Passwords are encrypted with a key held in the Android Keystore and never leave the phone. App backup is off for the same reason.
+
+## How push works
+
+For each account Onebox opens the INBOX and sends IMAP `IDLE`. The server answers the moment mail arrives; Onebox reads the new headers, posts a notification, and idles again. Every 9 minutes it sends a `NOOP` to keep the connection alive through mobile networks. A dropped connection or a network change (Wi-Fi ↔ mobile) reconnects straight away, and failures retry with backoff. Servers without IDLE are checked every 2 minutes.
+
+Android only lets an app keep connections open from a **foreground service**, which must show an ongoing notification. Onebox puts it on a silent, minimised channel called *Push service*; long-press it to hide it. For reliable push, set **Settings → Apps → Onebox → Battery → Unrestricted** (Onebox's Settings screen links there). If push is turned off, or Android won't let the service run, Onebox checks for mail about every 15 minutes instead.
+
+## Permissions
+
+| Permission | Why |
+|---|---|
+| `INTERNET`, `ACCESS_NETWORK_STATE` | Talk to your mail servers; reconnect when the network changes |
+| `POST_NOTIFICATIONS` | New-mail notifications |
+| `FOREGROUND_SERVICE`, `FOREGROUND_SERVICE_SPECIAL_USE` | Keep the IMAP IDLE push connection open |
+| `RECEIVE_BOOT_COMPLETED` | Start push again after a reboot or an update |
+
+No install permission: updates open the APK in your browser and Android's own installer does the rest.
+
+## Install and update
+
+Download the APK from the [latest release](https://github.com/manor7777/onebox/releases/latest) and open it. Later, **Settings → Check for updates** finds new versions.
+
+## Building and releasing
+
+- Every push runs the *Build APK* workflow: unit tests, then a signed release APK uploaded as an artifact.
+- To publish a release: **Actions → Build APK → Run workflow**, tick **release**. Version = `0.1.<run number>`.
+- Signing uses the repository secrets `KEYSTORE_B64` (base64 of the `.jks`), `KEYSTORE_PASSWORD`, `KEY_ALIAS` and `KEY_PASSWORD`. Keep a backup of the keystore: Android only accepts updates signed with the same key.
+- Locally: `./gradlew assembleDebug` (needs the Android SDK).
+
+## Licence
+
+GPL-3.0, like Firsthand. Uses JavaMail for Android (EPL-2.0 / GPL-2.0 with Classpath Exception) and Haze (Apache-2.0).

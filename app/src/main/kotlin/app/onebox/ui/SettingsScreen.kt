@@ -1,0 +1,207 @@
+package app.onebox.ui
+
+import android.Manifest
+import android.content.Intent
+import android.content.pm.PackageManager
+import android.net.Uri
+import android.os.PowerManager
+import android.provider.Settings
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.outlined.ArrowBack
+import androidx.compose.material.icons.outlined.PersonAdd
+import androidx.compose.material3.*
+import androidx.compose.runtime.*
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import androidx.core.content.ContextCompat
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.compose.LifecycleEventEffect
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import app.onebox.data.Account
+import app.onebox.data.PushStatus
+import app.onebox.mail.Mail
+import app.onebox.push.Push
+import app.onebox.update.UpdateChecker
+import dev.chrisbanes.haze.HazeState
+import dev.chrisbanes.haze.haze
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+
+@Composable
+fun SettingsScreen(onBack: () -> Unit, onAddAccount: () -> Unit) {
+    val hz = remember { HazeState() }
+    val ctx = LocalContext.current
+    val scope = rememberCoroutineScope()
+    val accounts by Mail.accounts.collectAsStateWithLifecycle()
+    val status by Mail.status.collectAsStateWithLifecycle()
+    val push by Mail.prefs.push.collectAsStateWithLifecycle()
+    val theme by Mail.prefs.theme.collectAsStateWithLifecycle()
+    var removing by remember { mutableStateOf<Account?>(null) }
+    // Re-read system state when coming back from Android's settings.
+    var tick by remember { mutableIntStateOf(0) }
+    LifecycleEventEffect(Lifecycle.Event.ON_RESUME) { tick++ }
+    val notifOk = remember(tick) { ContextCompat.checkSelfPermission(ctx, Manifest.permission.POST_NOTIFICATIONS) == PackageManager.PERMISSION_GRANTED }
+    val batteryOk = remember(tick) { ctx.getSystemService(PowerManager::class.java).isIgnoringBatteryOptimizations(ctx.packageName) }
+    val askNotif = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { tick++ }
+    val versionCode = remember { ctx.packageManager.getPackageInfo(ctx.packageName, 0).longVersionCode }
+    val versionName = remember { ctx.packageManager.getPackageInfo(ctx.packageName, 0).versionName }
+    var update by remember { mutableStateOf<UpdateChecker.Result?>(null) }
+    var checking by remember { mutableStateOf(false) }
+
+    Box(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background)) {
+        GlassHeaderPage(
+            hz,
+            header = {
+                PageHeaderRow(
+                    "Settings", Modifier.padding(horizontal = 12.dp),
+                    leading = { GlassIconButton(hz, Icons.AutoMirrored.Outlined.ArrowBack, "Back", Modifier.padding(end = 12.dp), onClick = onBack) },
+                )
+            },
+        ) { headerH ->
+            Column(
+                Modifier.fillMaxSize().haze(hz).verticalScroll(rememberScrollState())
+                    .padding(top = headerH + 8.dp, start = 16.dp, end = 16.dp).navigationBarsPadding(),
+                verticalArrangement = Arrangement.spacedBy(14.dp),
+            ) {
+                Section("Accounts") {
+                    if (accounts.isEmpty()) Text("No accounts yet.", color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    accounts.forEach { a ->
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Box(Modifier.size(12.dp).clip(CircleShape).background(Color(a.color)))
+                            Column(Modifier.padding(start = 12.dp).weight(1f)) {
+                                Text(a.tag, fontWeight = FontWeight.SemiBold)
+                                Text(a.email, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                Text(
+                                    statusText(status[a.id], push), style = MaterialTheme.typography.bodySmall, maxLines = 2, overflow = TextOverflow.Ellipsis,
+                                    color = if (status[a.id] is PushStatus.Error) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant,
+                                )
+                            }
+                            TextButton(onClick = { removing = a }) { Text("Remove") }
+                        }
+                    }
+                    GlassPillButton(hz, Icons.Outlined.PersonAdd, "Add account", onClick = onAddAccount)
+                }
+
+                Section("Instant mail") {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Column(Modifier.weight(1f)) {
+                            Text("Push (IMAP IDLE)", fontWeight = FontWeight.SemiBold)
+                            Text(
+                                "Keeps a connection open to each mail server, so new mail arrives in seconds instead of every 15 minutes. " +
+                                    "Android shows a quiet \"Instant mail\" notification while it runs; you can hide it by long-pressing it and turning off \"Push service\". " +
+                                    "Off: Onebox checks about every 15 minutes.",
+                                style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        }
+                        Switch(push, { Mail.prefs.setPush(it); Push.ensure(ctx) }, Modifier.padding(start = 12.dp))
+                    }
+                    CheckRow(
+                        ok = batteryOk, title = "Battery: Unrestricted",
+                        okText = "Android won't put the push connection to sleep.",
+                        fixText = "Recommended. Without it Android may pause the connection when the phone is idle and mail arrives late. Tap, then Battery (or App battery usage) → Unrestricted.",
+                    ) {
+                        ctx.startActivity(Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.parse("package:${ctx.packageName}")))
+                    }
+                    CheckRow(
+                        ok = notifOk, title = "Notifications",
+                        okText = "New mail is notified.", fixText = "Off: Onebox can't tell you about new mail. Tap to allow.",
+                    ) { askNotif.launch(Manifest.permission.POST_NOTIFICATIONS) }
+                }
+
+                Section("Appearance") {
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        listOf("system" to "System", "light" to "Light", "dark" to "Dark", "black" to "Black").forEach { (id, label) ->
+                            GlassChip(hz, theme == id, label) { Mail.prefs.setTheme(id) }
+                        }
+                    }
+                }
+
+                Section("About") {
+                    Text("Onebox $versionName", fontWeight = FontWeight.SemiBold)
+                    Text("A deliberately simple mail app: one inbox for all your accounts.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    when (val u = update) {
+                        is UpdateChecker.Result.Found -> {
+                            Text("Version ${u.release.versionName} is available.", fontWeight = FontWeight.SemiBold)
+                            if (u.release.notes.isNotBlank()) Text(u.release.notes.take(400), style = MaterialTheme.typography.bodySmall)
+                            GlassPillButton(hz, null, "Download the update") {
+                                ctx.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(u.release.apkUrl)))
+                            }
+                            Text("Open the downloaded file and Android installs it over this version; your accounts stay.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        }
+                        UpdateChecker.Result.UpToDate -> Text("You have the latest version.", style = MaterialTheme.typography.bodySmall)
+                        is UpdateChecker.Result.Failed -> Text(u.message, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error)
+                        null -> {}
+                    }
+                    if (update !is UpdateChecker.Result.Found) GlassPillButton(hz, null, if (checking) "Checking…" else "Check for updates", enabled = !checking) {
+                        checking = true
+                        scope.launch {
+                            update = withContext(Dispatchers.IO) { UpdateChecker.check(versionCode) }
+                            checking = false
+                        }
+                    }
+                }
+                Spacer(Modifier.height(32.dp))
+            }
+        }
+    }
+
+    removing?.let { a ->
+        AlertDialog(
+            onDismissRequest = { removing = null },
+            title = { Text("Remove ${a.email}?") },
+            text = { Text("Its mail disappears from Onebox and the app password is deleted from this phone. Nothing is deleted on the server.") },
+            confirmButton = { TextButton(onClick = { Mail.removeAccount(a.id); removing = null; Push.ensure(ctx) }) { Text("Remove") } },
+            dismissButton = { TextButton(onClick = { removing = null }) { Text("Cancel") } },
+        )
+    }
+}
+
+private fun statusText(s: PushStatus?, push: Boolean) = when {
+    !push -> "Checks about every 15 minutes"
+    s == PushStatus.Live -> "Live: new mail arrives instantly"
+    s == PushStatus.Polling -> "This server has no push; checked every 2 minutes"
+    s == PushStatus.Connecting -> "Connecting…"
+    s == PushStatus.Offline -> "Waiting for a connection"
+    s is PushStatus.Error -> "Can't connect: ${s.message}"
+    else -> "Starting…"
+}
+
+@Composable
+private fun Section(title: String, content: @Composable ColumnScope.() -> Unit) {
+    Column(
+        Modifier.fillMaxWidth().clip(RoundedCornerShape(24.dp)).background(MaterialTheme.colorScheme.surfaceContainer).padding(16.dp),
+        verticalArrangement = Arrangement.spacedBy(12.dp),
+    ) {
+        Text(title, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
+        content()
+    }
+}
+
+@Composable
+private fun CheckRow(ok: Boolean, title: String, okText: String, fixText: String, onFix: () -> Unit) {
+    Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(16.dp)).then(if (ok) Modifier else Modifier.tap(onFix)), verticalAlignment = Alignment.CenterVertically) {
+        Box(
+            Modifier.size(22.dp).clip(CircleShape).background(if (ok) Color(0xFF34C759) else Color(0xFFFFB020)),
+            contentAlignment = Alignment.Center,
+        ) { Text(if (ok) "✓" else "!", color = Color.White, fontWeight = FontWeight.Bold, style = MaterialTheme.typography.labelMedium) }
+        Column(Modifier.padding(start = 12.dp)) {
+            Text(title, fontWeight = FontWeight.SemiBold)
+            Text(if (ok) okText else fixText, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        }
+    }
+}
