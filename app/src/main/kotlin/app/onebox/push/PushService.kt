@@ -82,9 +82,6 @@ class PushService : Service() {
                 }
             }
         }
-        Mail.scope.launch {
-            Mail.status.collect { refreshOngoing() }
-        }
     }
 
     private fun online(): Boolean {
@@ -102,31 +99,24 @@ class PushService : Service() {
         super.onDestroy()
     }
 
+    /**
+     * The notification Android requires while the service runs. Deliberately static (connection problems are shown in the
+     * app, not here) and not "ongoing", so on Android 14+ you can swipe it away, and it isn't re-posted afterwards.
+     */
     private fun ongoing(): Notification {
-        val st = Mail.status.value.values
-        val text = when {
-            st.isEmpty() -> "Connecting…"
-            st.any { it is PushStatus.Error } -> "Reconnecting to ${st.count { it is PushStatus.Error }} account(s)…"
-            st.all { it is PushStatus.Offline } -> "Waiting for a connection"
-            st.all { it is PushStatus.Live || it is PushStatus.Polling } -> "Listening for new mail"
-            else -> "Connecting…"
-        }
+        val text = "Listening for new mail"
         val open = PendingIntent.getActivity(this, 0, Intent(this, MainActivity::class.java), PendingIntent.FLAG_IMMUTABLE)
         return NotificationCompat.Builder(this, Notifier.CH_PUSH)
             .setSmallIcon(R.drawable.ic_notify)
             .setContentTitle("Instant mail")
             .setContentText(text)
-            .setOngoing(true)
+            .setOngoing(false)
             .setSilent(true)
             .setShowWhen(false)
             .setPriority(NotificationCompat.PRIORITY_MIN)
             .setForegroundServiceBehavior(NotificationCompat.FOREGROUND_SERVICE_IMMEDIATE)
             .setContentIntent(open)
             .build()
-    }
-
-    private fun refreshOngoing() {
-        if (running) runCatching { Notifier.manager(this).notify(Notifier.PUSH_ID, ongoing()) }
     }
 
     companion object {

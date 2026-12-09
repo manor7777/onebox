@@ -31,7 +31,7 @@ Passwords are encrypted with a key held in the Android Keystore and never leave 
 
 For each account Onebox opens the INBOX and sends IMAP `IDLE`. The server answers the moment mail arrives; Onebox reads the new headers, posts a notification, and idles again. Every 9 minutes it sends a `NOOP` to keep the connection alive through mobile networks. A dropped connection or a network change (Wi-Fi ↔ mobile) reconnects straight away, and failures retry with backoff. Servers without IDLE are checked every 2 minutes.
 
-Android only lets an app keep connections open from a **foreground service**, which must show an ongoing notification. Onebox puts it on a silent, minimised channel called *Push service*; long-press it to hide it. For reliable push, set **Settings → Apps → Onebox → Battery → Unrestricted** (Onebox's Settings screen links there). If push is turned off, or Android won't let the service run, Onebox checks for mail about every 15 minutes instead.
+Android only lets an app keep connections open from a **foreground service**, which must show an ongoing notification. Onebox keeps it as quiet as possible: a silent, minimised channel called *Push service* with no status-bar icon, not marked ongoing (so on Android 14+ you can swipe it away) and never re-posted. Settings → Instant mail → *Hide the "Instant mail" notification* opens that channel's settings; turn it off and the notification disappears while the service keeps running. For reliable push, set **Settings → Apps → Onebox → Battery → Unrestricted** (Onebox's Settings screen links there). If push is turned off, or Android won't let the service run, Onebox checks for mail about every 15 minutes instead.
 
 ## Permissions
 
