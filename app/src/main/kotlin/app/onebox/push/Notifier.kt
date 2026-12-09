@@ -20,7 +20,9 @@ import kotlinx.coroutines.launch
 
 /** New-mail notifications: one per message (tag = message key), grouped, with Archive and Mark read. */
 object Notifier {
-    const val CH_MAIL = "mail"
+    /** "mail_alerts", not the first build's "mail": a channel's importance can't be raised once created, so the new one
+     *  starts out as a high-priority alert (sound, vibration, heads-up pop-up) even where the old one was turned down. */
+    const val CH_MAIL = "mail_alerts"
     const val CH_PUSH = "push"
     const val PUSH_ID = 1
     private const val MAIL_ID = 2
@@ -33,8 +35,13 @@ object Notifier {
 
     fun channels(ctx: Context) {
         val nm = manager(ctx)
+        nm.deleteNotificationChannel("mail")
         nm.createNotificationChannel(NotificationChannel(CH_MAIL, "New mail", NotificationManager.IMPORTANCE_HIGH).apply {
-            description = "A notification for each new email in your inbox"
+            description = "A pop-up alert with sound for each new email in your inbox, also while Onebox is open"
+            enableVibration(true)
+            enableLights(true)
+            setShowBadge(true)
+            lockscreenVisibility = android.app.Notification.VISIBILITY_PRIVATE
         })
         nm.createNotificationChannel(NotificationChannel(CH_PUSH, "Push service", NotificationManager.IMPORTANCE_MIN).apply {
             description = "The quiet notification Android requires while Onebox keeps its push connection open. You can turn this one off."
@@ -87,6 +94,8 @@ object Notifier {
                 .setWhen(m.date)
                 .setShowWhen(true)
                 .setCategory(NotificationCompat.CATEGORY_EMAIL)
+                .setPriority(NotificationCompat.PRIORITY_HIGH)
+                .setDefaults(NotificationCompat.DEFAULT_ALL)
                 .setVisibility(NotificationCompat.VISIBILITY_PRIVATE)
                 .setPublicVersion(public)
                 .setGroup(GROUP)

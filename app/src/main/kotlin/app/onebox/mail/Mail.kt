@@ -78,6 +78,7 @@ object Mail {
         inboxes.value = c.inbox.filterKeys { it in ids }
         folders.value = c.folders.filterKeys { it in ids }
         baselines.putAll(c.baselines.filterKeys { it in ids })
+        scope.launch { while (true) { kotlinx.coroutines.delay(10 * 60_000L); syncSpamQuietly() } }
     }
 
     fun account(id: String) = accounts.value.firstOrNull { it.id == id }
@@ -176,6 +177,7 @@ object Mail {
         val byKey = items.associateBy { it.key }
         if (notify) Notifier.newMail(a, fresh.mapNotNull { byKey[it.key] })
         Notifier.dropStale(a.id, items)
+        syncSpamQuietly()
     }
 
     fun isReady() = ::app.isInitialized
@@ -188,7 +190,7 @@ object Mail {
     }
 
     /** Pull-to-refresh, and the background fallback when the push service can't run. */
-    suspend fun refreshAll(notify: Boolean = false) = withContext(Dispatchers.IO) {
+    suspend fun refreshAll(notify: Boolean = true) = withContext(Dispatchers.IO) {
         refreshing.value = true
         try {
             val errors = accounts.value.map { a ->
@@ -200,6 +202,7 @@ object Mail {
                 }
             }.awaitAll().filterNotNull()
             persist()
+            syncSpamQuietly(force = true)
             errors.firstOrNull()?.let { messages.tryEmit(it) }
         } finally {
             refreshing.value = false
@@ -223,13 +226,27 @@ object Mail {
         } catch (e: Exception) {
             messages.tryEmit(Imap.friendly(e))
         } finally {
-            loadingFolder.value = null
+            if (!quiet) loadingFolder.value = null
         }
     }
 
+    @Volatile private var lastSpamSync = 0L
+
+    /**
+     * Keeps the unified Spam & junk list fresh in the background, never notifying. Runs at most every few minutes:
+     * after inbox syncs (push wake-ups, refreshes) and on a 10-minute timer while the app's process is alive.
+     */
+    fun syncSpamQuietly(force: Boolean = false) {
+        if (accounts.value.isEmpty()) return
+        if (!force && System.currentTimeMillis() - lastSpamSync < 5 * 60_000L) return
+        lastSpamSync = System.currentTimeMillis()
+        scope.launch { runCatching { loadUnifiedSpam(FolderRef.unifiedSpam, quiet = true) } }
+    }
+
     /** Every account's Spam/Junk folder, merged newest first (each message keeps its account tag). */
-    private suspend fun loadUnifiedSpam(ref: FolderRef) = withContext(Dispatchers.IO) {
-        loadingFolder.value = ref.key
+    private suspend fun loadUnifiedSpam(ref: FolderRef, quiet: Boolean = false) = withContext(Dispatchers.IO) {
+        if (!quiet) loadingFolder.value = ref.key
+        lastSpamSync = System.currentTimeMillis()
         try {
             val known = folderLists.value[ref.key].orEmpty().associateBy { it.key }
             val parts = accounts.value.map { a ->
@@ -246,7 +263,9 @@ object Mail {
                                 }
                             } finally { runCatching { f.close(false) } }
                         }
-                    }.onFailure { messages.tryEmit("${a.email}: ${Imap.friendly(it)}") }.getOrDefault(emptyList())
+                    }.onFailure { if (!quiet) messages.tryEmit("${a.email}: ${Imap.friendly(it)}") }
+                        // Keep what we had for an account that couldn't be reached this time.
+                        .getOrDefault(known.values.filter { it.accountId == a.id })
                 }
             }.awaitAll()
             folderLists.update { it + (ref.key to parts.flatten().sortedByDescending { m -> m.date }) }
@@ -302,7 +321,7 @@ object Mail {
             true
         } catch (e: Exception) {
             messages.tryEmit(Imap.friendly(e))
-            runCatching { refreshAccount(a, notify = false) }
+            runCatching { refreshAccount(a, notify = true) }
             false
         }
     }
