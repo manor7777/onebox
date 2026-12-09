@@ -1,0 +1,104 @@
+package app.onebox.data
+
+import android.content.Context
+import android.security.keystore.KeyGenParameterSpec
+import android.security.keystore.KeyProperties
+import android.util.Base64
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.serialization.Serializable
+import kotlinx.serialization.json.Json
+import java.io.File
+import java.security.KeyStore
+import javax.crypto.Cipher
+import javax.crypto.KeyGenerator
+import javax.crypto.SecretKey
+import javax.crypto.spec.GCMParameterSpec
+
+/** App passwords, encrypted with an AES key that never leaves the Android Keystore. */
+object Secrets {
+    private const val ALIAS = "onebox_accounts"
+
+    private fun key(): SecretKey {
+        val ks = KeyStore.getInstance("AndroidKeyStore").apply { load(null) }
+        (ks.getKey(ALIAS, null) as? SecretKey)?.let { return it }
+        val gen = KeyGenerator.getInstance(KeyProperties.KEY_ALGORITHM_AES, "AndroidKeyStore")
+        gen.init(
+            KeyGenParameterSpec.Builder(ALIAS, KeyProperties.PURPOSE_ENCRYPT or KeyProperties.PURPOSE_DECRYPT)
+                .setBlockModes(KeyProperties.BLOCK_MODE_GCM)
+                .setEncryptionPaddings(KeyProperties.ENCRYPTION_PADDING_NONE)
+                .setKeySize(256)
+                .build(),
+        )
+        return gen.generateKey()
+    }
+
+    fun encrypt(plain: String): String {
+        val c = Cipher.getInstance("AES/GCM/NoPadding")
+        c.init(Cipher.ENCRYPT_MODE, key())
+        return Base64.encodeToString(c.iv + c.doFinal(plain.toByteArray()), Base64.NO_WRAP)
+    }
+
+    fun decrypt(blob: String): String? = runCatching {
+        val bytes = Base64.decode(blob, Base64.NO_WRAP)
+        val c = Cipher.getInstance("AES/GCM/NoPadding")
+        c.init(Cipher.DECRYPT_MODE, key(), GCMParameterSpec(128, bytes, 0, 12))
+        String(c.doFinal(bytes, 12, bytes.size - 12))
+    }.getOrNull()
+}
+
+@Serializable
+private data class AccountsFile(val accounts: List<Account> = emptyList(), val secrets: Map<String, String> = emptyMap())
+
+/** Cached lists so the app opens instantly and knows which mail was already notified. */
+@Serializable
+data class CacheFile(
+    val inbox: Map<String, List<MailItem>> = emptyMap(),
+    val folders: Map<String, List<FolderInfo>> = emptyMap(),
+    val baselines: Map<String, Baseline> = emptyMap(),
+)
+
+class Store(ctx: Context) {
+    private val json = Json { ignoreUnknownKeys = true; encodeDefaults = true }
+    private val accountsFile = File(ctx.filesDir, "accounts.json")
+    private val cacheFile = File(ctx.filesDir, "cache.json")
+    private val lock = Any()
+
+    private fun readAccounts(): AccountsFile = runCatching { json.decodeFromString<AccountsFile>(accountsFile.readText()) }.getOrDefault(AccountsFile())
+
+    private fun writeAtomic(f: File, text: String) {
+        val tmp = File(f.parentFile, f.name + ".tmp")
+        tmp.writeText(text)
+        tmp.renameTo(f)
+    }
+
+    fun accounts(): List<Account> = synchronized(lock) { readAccounts().accounts }
+
+    fun password(id: String): String? = synchronized(lock) { readAccounts().secrets[id]?.let(Secrets::decrypt) }
+
+    fun save(account: Account, password: String?) = synchronized(lock) {
+        val cur = readAccounts()
+        val list = cur.accounts.filter { it.id != account.id } + account
+        val secrets = if (password != null) cur.secrets + (account.id to Secrets.encrypt(password)) else cur.secrets
+        writeAtomic(accountsFile, json.encodeToString(AccountsFile.serializer(), AccountsFile(list, secrets)))
+    }
+
+    fun remove(id: String) = synchronized(lock) {
+        val cur = readAccounts()
+        writeAtomic(accountsFile, json.encodeToString(AccountsFile.serializer(), AccountsFile(cur.accounts.filter { it.id != id }, cur.secrets - id)))
+    }
+
+    fun loadCache(): CacheFile = runCatching { json.decodeFromString<CacheFile>(cacheFile.readText()) }.getOrDefault(CacheFile())
+
+    fun saveCache(c: CacheFile) = synchronized(lock) { writeAtomic(cacheFile, json.encodeToString(CacheFile.serializer(), c)) }
+}
+
+/** Small settings, as flows so the UI follows them. */
+class Prefs(ctx: Context) {
+    private val sp = ctx.getSharedPreferences("prefs", Context.MODE_PRIVATE)
+    val push = MutableStateFlow(sp.getBoolean("push", true))
+    /** "system", "light", "dark" or "black". */
+    val theme = MutableStateFlow(sp.getString("theme", "system") ?: "system")
+
+    fun setPush(on: Boolean) { push.value = on; sp.edit().putBoolean("push", on).apply() }
+    fun setTheme(mode: String) { theme.value = mode; sp.edit().putString("theme", mode).apply() }
+}
