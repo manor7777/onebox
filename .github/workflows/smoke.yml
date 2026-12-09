@@ -35,6 +35,23 @@ jobs:
         run: |
           if [ -s smoke-out/crash.txt ]; then echo "::error::Onebox crashed"; cat smoke-out/crash.txt; exit 1; fi
           echo "No crash."
+      - name: Print small screenshots into the log (readable where artifacts are not)
+        if: always()
+        run: |
+          pip install --quiet pillow
+          python3 - <<'PY'
+          import base64, glob, io, os
+          from PIL import Image
+          for f in sorted(glob.glob("smoke-out/*.png")):
+              try:
+                  im = Image.open(f).convert("RGB"); im.thumbnail((432, 960))
+                  b = io.BytesIO(); im.save(b, "JPEG", quality=70)
+                  print(f"=====BEGIN {os.path.basename(f)}=====")
+                  print(base64.b64encode(b.getvalue()).decode())
+                  print(f"=====END {os.path.basename(f)}=====")
+              except Exception as e:
+                  print("skip", f, e)
+          PY
       - uses: actions/upload-artifact@v4
         if: always()
         with:
