@@ -188,11 +188,11 @@ private fun MessageBody(hz: HazeState, body: Body) {
             ) { original = !original }
         }
     }
-    val doc = remember(body) {
+    val doc = remember(body, dark) {
         val css = "<meta name=\"viewport\" content=\"width=device-width, initial-scale=1\"><style>" +
             "body{margin:0;padding:14px;font-family:sans-serif;font-size:15px;line-height:1.45;color:#202124;background:#fff;word-wrap:break-word;overflow-wrap:anywhere}" +
             "img{max-width:100%!important;height:auto!important}table{max-width:100%!important}pre{white-space:pre-wrap}a{color:#1a73e8}</style>"
-        css + (html ?: TextUtil.plainToHtml(body.text.orEmpty()))
+        css + (html?.let { if (dark) TextUtil.stripColorScheme(it) else it } ?: TextUtil.plainToHtml(body.text.orEmpty()))
     }
     val cardColor = if (dark) Color(0xFF121212) else Color.White
     // Recreated when switching, because the WebView takes its light/dark theme from the context it is made with.

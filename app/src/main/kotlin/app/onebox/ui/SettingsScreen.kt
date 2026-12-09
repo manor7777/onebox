@@ -9,6 +9,7 @@ import android.provider.Settings
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
@@ -121,6 +122,19 @@ fun SettingsScreen(onBack: () -> Unit, onAddAccount: () -> Unit) {
                         ok = notifOk, title = "Notifications",
                         okText = "New mail is notified.", fixText = "Off: Onebox can't tell you about new mail. Tap to allow.",
                     ) { askNotif.launch(Manifest.permission.POST_NOTIFICATIONS) }
+                }
+
+                Section("Swipe actions") {
+                    val left by Mail.prefs.swipeLeft.collectAsStateWithLifecycle()
+                    val right by Mail.prefs.swipeRight.collectAsStateWithLifecycle()
+                    val opts = listOf("read" to "Read / unread", "archive" to "Archive", "delete" to "Delete", "none" to "Nothing")
+                    for ((isRight, cur) in listOf(true to right, false to left)) {
+                        Text(if (isRight) "Swipe right" else "Swipe left", fontWeight = FontWeight.SemiBold)
+                        Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            opts.forEach { (id, label) -> GlassChip(hz, cur == id, label) { Mail.prefs.setSwipe(isRight, id) } }
+                        }
+                    }
+                    Text("Archive applies in the inbox; in other folders it does nothing.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 }
 
                 Section("Appearance") {

@@ -4,9 +4,11 @@ A deliberately simple Android mail app. Add your accounts, and all their mail la
 
 ## Features
 
-- **One unified inbox** for every account, newest first. With more than one account, each message has a stripe in its account's colour and a small tag (the nickname you gave the account, e.g. *Work*, or the address), so you can always tell which account it came to. Opened messages and notifications say so too.
+- **One unified inbox** for every account, newest first. With more than one account, each message has a small bar in its account's colour and a small tag (the nickname you gave the account, e.g. *Work*, or the address), so you can always tell which account it came to. Opened messages and notifications say so too.
 - **Hamburger menu** (frosted glass): the unified Inbox, then each account's folders (Sent, Drafts, Starred, All mail / Archive, Spam, Trash and your own labels or folders), with a live/connecting dot per account.
-- **Instant push** over IMAP IDLE: a connection to each server stays open and the server tells Onebox the moment mail arrives. A notification follows within seconds, with **Archive** and **Mark read** buttons.
+- **Instant push** over IMAP IDLE: a connection to each server stays open and the server tells Onebox the moment mail arrives. A notification follows within seconds.
+- **Gmail-style notifications**: sender picture, subject and preview (expand for more), with **Mark as read**, **Archive** and an inline **Reply** that sends straight from the notification. Several mails bundle into a "3 new messages" summary listing each one; the lock screen shows only "New email" until you unlock.
+- Configurable swipes (Settings → Swipe actions): each direction can mark read/unread, archive, delete or do nothing.
 - Read (remote images blocked until you tap *Show images*; in dark mode emails are darkened too, with *Original colours* to see one as sent), reply, reply all, forward, compose, archive (swipe either way in the inbox), delete, star, mark unread. Pull to refresh.
 - Works with Gmail, iCloud, Yahoo, Fastmail, AOL and any IMAP/SMTP server.
 - Glass design in the style of Firsthand: Material You colours, frosted headers and buttons. Light, dark and pure black themes.
