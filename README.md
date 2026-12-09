@@ -1,40 +1,162 @@
+<div align="center">
+
+<img src="docs/logo.svg" width="112" alt="Onebox logo">
+
 # Onebox
 
-A deliberately simple Android mail app. Add your accounts, and all their mail lands in **one unified inbox**. A hamburger menu holds each account's folders. New mail arrives **instantly** through IMAP IDLE push, not every 15 minutes.
+**One inbox for all your mail.** Instant, simple, glass.
+
+A deliberately small Android mail app: add your accounts, and everything lands in a single unified inbox, the moment it arrives.
+
+[![Latest release](https://img.shields.io/github/v/release/manor7777/onebox?style=for-the-badge&color=4F6BED&label=release)](https://github.com/manor7777/onebox/releases/latest)
+[![Build](https://img.shields.io/github/actions/workflow/status/manor7777/onebox/build.yml?style=for-the-badge&label=build)](https://github.com/manor7777/onebox/actions/workflows/build.yml)
+[![Android 12+](https://img.shields.io/badge/Android-12%2B-3DDC84?style=for-the-badge&logo=android&logoColor=white)](#install)
+[![Licence](https://img.shields.io/badge/licence-GPL--3.0-8E4FD8?style=for-the-badge)](LICENSE)
+
+[**Download**](https://github.com/manor7777/onebox/releases/latest) · [Features](#features) · [Sign in](#signing-in-app-passwords) · [How push works](#how-push-works) · [Build](#building-and-releasing)
+
+<br>
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/inbox-dark.svg">
+  <img src="docs/inbox-light.svg" width="300" alt="The unified inbox, grouped by day">
+</picture>
+&nbsp;&nbsp;
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/inbox-light.svg">
+  <img src="docs/inbox-dark.svg" width="300" alt="The unified inbox in the dark theme">
+</picture>
+
+<sub>Illustrative screens with sample mail. Light and dark themes, plus pure black.</sub>
+
+</div>
+
+---
+
+## Why Onebox
+
+- **One inbox, every account.** No switching between mailboxes. Each message shows which account it came to.
+- **Instant, not every 15 minutes.** A live IMAP IDLE connection per account, so mail arrives in seconds.
+- **No Google sign-in needed.** Works with app passwords, so there is no verified cloud project and no account to give permission to.
+- **Fast to open.** Lists and the newest messages are cached on the phone, so what you see is there straight away, even offline.
+- **Beautiful and calm.** Frosted-glass design in the style of Firsthand, with light, dark and pure black themes.
 
 ## Features
 
-- **One unified inbox** for every account, newest first. With more than one account, each message has a small bar in its account's colour and a small tag (the nickname you gave the account, e.g. *Work*, or the address), so you can always tell which account it came to. Opened messages and notifications say so too.
-- **Hamburger menu** (frosted glass): the unified Inbox, a unified **Spam & junk** (every account's Spam or Junk folder, with a *Not spam* button), then one line per account with a live/connecting dot. Tap an account to open it: its own Inbox, then Sent, Drafts, Starred, All mail / Archive, Spam, Trash and your own labels or folders. Which accounts are open is remembered. Spam & junk is synced quietly in the background (after new mail and every 10 minutes) and never notifies; it shows an unread count.
-- **Instant push** over IMAP IDLE: a connection to each server stays open and the server tells Onebox the moment mail arrives. A notification follows within seconds.
-- **Gmail-style notifications**, as high-priority alerts (sound, vibration, pop-up), also while Onebox is open: sender picture, subject and preview (expand for more), with **Mark as read**, **Archive** and an inline **Reply** that sends straight from the notification. Several mails bundle into a "3 new messages" summary listing each one; the lock screen shows only "New email" until you unlock.
-- Configurable swipes (Settings → Swipe actions): each direction can mark read/unread, archive, delete or do nothing. A swipe only acts once the row is dragged past 40% of its width (you feel a tick and the icon grows); quick flicks do nothing, and letting go early springs it back.
-- Read (remote images blocked until you tap *Show images* (which then becomes *Always from sender*; Settings → Images lists those senders and has a master *Always show images* switch with a tracking warning); in dark mode emails are darkened too, with *Original colours* to see one as sent), reply, reply all, forward, compose, archive, delete, star, mark unread. Pull to refresh.
-- Works with Gmail, iCloud, Yahoo, Fastmail, AOL and any IMAP/SMTP server.
-- Glass design in the style of Firsthand: Material You colours over a soft colour backdrop, frosted headers and buttons, glass panes for messages and settings, iOS-style switches. Light, dark and pure black themes.
-- **Offline cache**: the lists (inbox, other folders, Spam & junk) are saved and show instantly on opening, then refresh quietly. The text of the newest messages is stored on the phone too: the newest 10 per account first, then up to the size chosen in Settings → Offline mail (10 / 25 / 50 / 100 / 200, default 50) in the background, so opening a message is instant and works offline. Messages open from the cache and are marked read on the server in the background. Attachments are never downloaded. Stored in the app's private cache folder; *Clear* empties it.
-- Message list style (Settings → Message list): *Grouped* (the default, like Apple Mail: a heading per day — Today, Yesterday, weekday — and each day's mail on one glass sheet with hairline dividers, a blue dot for unread, and the account as a small coloured dot and name) or *Cards* (a glass card per message with an account bar and tag). Sizes: *Comfortable* (two-line preview), *Default*, *Compact* (no preview, small pictures) and *Minimal* (one line per message), with a live preview.
+<table>
+<tr>
+<td width="50%" valign="top">
+
+### 📥 Unified inbox
+Every account's INBOX merged, newest first, grouped under *Today*, *Yesterday* and weekdays like Apple Mail. With more than one account, each message carries a coloured dot and the account's name (the nickname you chose, e.g. *Work*). Each account's own inbox is one tap away in the menu.
+
+</td>
+<td width="50%" valign="top">
+
+### ⚡ Instant push
+A connection to each mail server stays open (IMAP `IDLE`), so the server tells Onebox the moment mail arrives. It reconnects by itself after network changes and keeps going through reboots.
+
+</td>
+</tr>
+<tr>
+<td valign="top">
+
+### 🔔 Gmail-style notifications
+High-priority alerts with sound, vibration and a pop-up, also while the app is open. Sender picture, subject and preview, with **Mark as read**, **Archive** and an inline **Reply** that sends straight from the notification. Several mails bundle into one summary. The lock screen only shows "New email".
+
+</td>
+<td valign="top">
+
+### 🍔 Menu with folders
+A frosted-glass drawer: the unified **Inbox**, a unified **Spam &amp; junk** (every account's Spam or Junk folder, with *Not spam*), then one line per account. Tap an account to open its Inbox, Sent, Drafts, Starred, All mail / Archive, Trash and your own labels. The menu remembers what you opened.
+
+</td>
+</tr>
+<tr>
+<td valign="top">
+
+### 👆 Swipes that mean it
+Choose what each direction does: mark read/unread, archive, delete or nothing. A swipe only acts past 40% of the row, with a haptic tick and a growing icon. Quick flicks do nothing, and letting go early springs back.
+
+</td>
+<td valign="top">
+
+### 🗂️ Offline cache
+Lists show instantly, then refresh quietly. The newest 10 messages per account are stored first, then up to 10 / 25 / 50 / 100 / 200 (your choice) in the background. Opening a message is instant and works offline. Attachments are never downloaded.
+
+</td>
+</tr>
+<tr>
+<td valign="top">
+
+### 🌗 Mail that follows your theme
+Emails are darkened in dark mode, with *Original colours* to see one as sent. Remote images are blocked until you tap **Show images**, which then offers **Always from sender**. A master switch loads everything, with a tracking warning.
+
+</td>
+<td valign="top">
+
+### 🪟 Glass design
+Material You colours over a soft backdrop, frosted headers and buttons, glass panes, iOS-style switches. Pick *Grouped* or *Cards* and four row sizes (*Comfortable*, *Default*, *Compact*, *Minimal*) with a live preview.
+
+</td>
+</tr>
+</table>
+
+Also: reply, reply all, forward, compose (with `mailto:` links), star, mark unread, delete, pull to refresh, per-account nicknames and colours, in-app update check.
+
+## Works with
+
+| Provider | Sign-in | Notes |
+|---|---|---|
+| **Gmail** | App password | Archive moves to *All Mail*, like the Gmail app |
+| **iCloud Mail** | App password | |
+| **Yahoo** | App password | |
+| **Fastmail** | App password | |
+| **AOL** | App password | |
+| **Any IMAP / SMTP server** | Password | Server settings are guessed from the address, or enter your own |
+| Outlook.com / Hotmail | Password | Microsoft has switched off password sign-in for most accounts, so these may not work |
+
+Onebox needs a server that offers IMAP. Servers without `IDLE` still work and are checked every 2 minutes.
 
 ## Signing in: app passwords
 
-Onebox does not offer "Sign in with Google". That needs a verified Google Cloud project, so Onebox signs in with an **app password** instead: a separate password just for Onebox, which you can revoke at any time. The *Add account* screen shows step-by-step instructions for your provider on Android, plus a button that opens its app-password page. For Gmail:
+Onebox does not offer "Sign in with Google". That needs a verified Google Cloud project, so Onebox uses an **app password** instead: a separate password just for Onebox, which you can revoke at any time. The *Add account* screen walks you through it for your provider, with a button that opens its app-password page.
+
+<details>
+<summary><b>Gmail, step by step</b></summary>
 
 1. On your phone open **Settings → Google → Manage your Google Account → Security** and turn on **2-Step Verification**.
 2. Open <https://myaccount.google.com/apppasswords> (or search "App passwords" in Manage your Google Account).
 3. Name it *Onebox* and tap **Create**.
 4. Copy the 16-letter password and paste it into Onebox. Spaces don't matter.
 
-Notes: work or school Google accounts may have app passwords disabled by their admin. Microsoft has switched off password sign-in for most Outlook.com / Hotmail accounts, so those may not work.
+Work or school Google accounts may have app passwords disabled by their admin.
+
+</details>
 
 Passwords are encrypted with a key held in the Android Keystore and never leave the phone. App backup is off for the same reason.
 
 ## How push works
 
-For each account Onebox opens the INBOX and sends IMAP `IDLE`. The server answers the moment mail arrives; Onebox reads the new headers, posts a notification, and idles again. Every 9 minutes it sends a `NOOP` to keep the connection alive through mobile networks. A dropped connection or a network change (Wi-Fi ↔ mobile) reconnects straight away, and failures retry with backoff. Servers without IDLE are checked every 2 minutes.
+```mermaid
+flowchart LR
+    A[Mail server] -- "IMAP IDLE: new mail!" --> B(Onebox push service)
+    B -- "reads the new headers" --> C[Unified inbox]
+    B -- "posts" --> D[Notification: Mark read · Archive · Reply]
+    B -. "NOOP every 9 min" .-> A
+```
 
-Android only lets an app keep connections open from a **foreground service**, which must show an ongoing notification. Onebox keeps it as quiet as possible: a silent, minimised channel called *Push service* with no status-bar icon, not marked ongoing (so on Android 14+ you can swipe it away) and never re-posted. Settings → Instant mail → *Hide the "Instant mail" notification* opens that channel's settings; turn it off and the notification disappears while the service keeps running. For reliable push, set **Settings → Apps → Onebox → Battery → Unrestricted** (Onebox's Settings screen links there). If push is turned off, or Android won't let the service run, Onebox checks for mail about every 15 minutes instead.
+For each account Onebox opens the INBOX and sends IMAP `IDLE`. The server answers the moment mail arrives; Onebox reads the new headers, posts a notification, and idles again. Every 9 minutes it sends a `NOOP` to keep the connection alive through mobile networks. A dropped connection or a network change (Wi-Fi ↔ mobile) reconnects straight away, and failures retry with backoff.
 
-## Permissions
+Android only lets an app keep connections open from a **foreground service**, which must show a notification. Onebox keeps it as quiet as possible: a silent, minimised channel called *Push service* with no status-bar icon, not marked ongoing (so on Android 14+ you can swipe it away) and never re-posted. **Settings → Instant mail → Hide the "Instant mail" notification** opens that channel's settings; turn it off and the notification disappears while the service keeps running.
+
+For reliable push, set **Settings → Apps → Onebox → Battery → Unrestricted** (Onebox's Settings screen links there). If push is turned off, or Android won't let the service run, Onebox checks for mail about every 15 minutes instead.
+
+## Privacy and permissions
+
+- No analytics, no tracking, no accounts with us. Onebox only talks to your own mail servers (and GitHub, if you tap *Check for updates*).
+- Remote images are blocked by default, and JavaScript is always off in emails.
+- Cached mail lives in the app's private storage. Nothing is saved to your gallery or backups.
 
 | Permission | Why |
 |---|---|
@@ -45,16 +167,25 @@ Android only lets an app keep connections open from a **foreground service**, wh
 
 No install permission: updates open the APK in your browser and Android's own installer does the rest.
 
-## Install and update
+## Install
 
-Download the APK from the [latest release](https://github.com/manor7777/onebox/releases/latest) and open it. Later, **Settings → Check for updates** finds new versions.
+1. Download the APK from the [**latest release**](https://github.com/manor7777/onebox/releases/latest) and open it.
+2. Add an account (you'll need an [app password](#signing-in-app-passwords)).
+3. Later, **Settings → Check for updates** finds new versions. Every release is signed with the same key, so updates install over the old one and keep your accounts.
+
+Requires Android 12 or newer.
 
 ## Building and releasing
 
 - Every push runs the *Build APK* workflow: unit tests, then a release APK signed with the release key, uploaded as an artifact. Without the signing secrets it only checks that the code compiles and publishes nothing: there are never debug-signed APKs, so every APK installs over the last one.
+- A *Smoke test* workflow launches the app on an emulator in light and dark mode and fails on a crash.
 - To publish a release: **Actions → Build APK → Run workflow**, tick **release**. Version = `0.1.<run number>`.
 - Signing uses the repository secrets `KEYSTORE_B64` (base64 of the `.jks`), `KEYSTORE_PASSWORD`, `KEY_ALIAS` and `KEY_PASSWORD`. Keep a backup of the keystore: Android only accepts updates signed with the same key.
 - Locally: `./gradlew assembleDebug` (needs the Android SDK).
+
+## Built with
+
+Kotlin · Jetpack Compose · Material 3 · [Haze](https://github.com/chrisbanes/haze) (blur) · AGSL shaders · [JavaMail for Android](https://github.com/eclipse-ee4j/javamail) · WorkManager · kotlinx.serialization
 
 ## Licence
 
