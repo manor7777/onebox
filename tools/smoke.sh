@@ -29,6 +29,15 @@ adb shell input keyevent KEYCODE_BACK; sleep 2
 adb shell am start -W -n app.onebox/.MainActivity
 shot 5-relaunch
 
+# The same first screens in dark mode.
+adb shell cmd uimode night yes; sleep 2
+adb shell am force-stop app.onebox
+adb shell am start -W -n app.onebox/.MainActivity
+shot 6-dark-welcome
+tap "Folders" && shot 7-dark-drawer
+adb shell input keyevent KEYCODE_BACK; sleep 1
+tap "Add an account" && shot 8-dark-add-account
+
 adb logcat -d > "$out/logcat.txt" || true
 awk '/FATAL EXCEPTION/{p=1} p&&/AndroidRuntime/{print} /^$/{p=0}' "$out/logcat.txt" > "$out/crash.txt" || true
 echo "pid: $(adb shell pidof app.onebox)"
