@@ -9,6 +9,7 @@ import android.webkit.WebViewClient
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
@@ -190,12 +191,13 @@ private fun MessageBody(hz: HazeState, body: Body, fromAddr: String) {
     val darkUi = MaterialTheme.colorScheme.background.luminance() < 0.5f
     val dark = darkUi && !original
     val hasImages = html != null && html.contains("<img", ignoreCase = true)
-    if ((hasImages && !images) || darkUi) {
-        Row(Modifier.padding(bottom = 10.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            if (hasImages && !images) {
-                GlassPillButton(hz, Icons.Outlined.Image, "Show images") { tapped = true }
-                if (sender.isNotEmpty()) GlassPillButton(hz, null, "Always from sender") { Mail.prefs.setTrusted(sender, true) }
-            }
+    // One image button at a time: "Show images", which once tapped becomes "Always from sender" (unless that's already
+    // settled by the master switch or the sender is trusted).
+    val offerAlways = hasImages && tapped && !always && sender !in trusted && sender.isNotEmpty()
+    if ((hasImages && !images) || offerAlways || darkUi) {
+        Row(Modifier.padding(bottom = 10.dp).horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            if (hasImages && !images) GlassPillButton(hz, Icons.Outlined.Image, "Show images") { tapped = true }
+            else if (offerAlways) GlassPillButton(hz, Icons.Outlined.Image, "Always from sender") { Mail.prefs.setTrusted(sender, true) }
             if (darkUi) GlassPillButton(
                 hz, if (original) Icons.Outlined.DarkMode else Icons.Outlined.LightMode,
                 if (original) "Dark" else "Original colours",
