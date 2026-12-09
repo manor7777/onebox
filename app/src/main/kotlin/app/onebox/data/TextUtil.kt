@@ -73,7 +73,7 @@ object TextUtil {
         links.replace(escapeHtml(text)) { "<a href=\"${it.value}\">${it.value}</a>" } + "</div>"
 
     private val colorSchemeMeta = Regex("(?i)<meta[^>]+name\\s*=\\s*[\"']?(color-scheme|supported-color-schemes)[\"']?[^>]*>")
-    private val colorSchemeCss = Regex("(?i)(supported-)?color-scheme\\s*:\\s*[^;\"'}]*;?")
+    private val colorSchemeCss = Regex("(?i)(supported-)?color-schemes?\\s*:\\s*[^;\"'}]*;?")
 
     /**
      * Removes a mail's "I support dark mode" declarations. WebView won't darken a page that declares them, but most
