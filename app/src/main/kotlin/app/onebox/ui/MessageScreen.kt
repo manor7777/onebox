@@ -21,6 +21,8 @@ import androidx.compose.material.icons.outlined.Archive
 import androidx.compose.material.icons.outlined.AttachFile
 import androidx.compose.material.icons.outlined.Delete
 import androidx.compose.material.icons.outlined.Image
+import androidx.compose.material.icons.outlined.DarkMode
+import androidx.compose.material.icons.outlined.LightMode
 import androidx.compose.material.icons.outlined.MarkEmailUnread
 import androidx.compose.material.icons.outlined.StarOutline
 import androidx.compose.material3.CircularProgressIndicator
@@ -31,6 +33,10 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.luminance
+import androidx.compose.ui.graphics.toArgb
+import androidx.webkit.WebSettingsCompat
+import androidx.webkit.WebViewFeature
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -160,17 +166,27 @@ private fun HeaderAction(icon: androidx.compose.ui.graphics.vector.ImageVector, 
 }
 
 /**
- * The mail itself, on a white card (most HTML mail assumes a white page) in a WebView with JavaScript off. Remote
- * images are blocked until you ask for them, so senders can't tell when you opened their mail.
+ * The mail itself, in a WebView with JavaScript off. In dark mode the card is dark and WebView darkens the mail
+ * (backgrounds and text are recoloured, photos are left alone), like Gmail; "Original colours" shows it as sent.
+ * Remote images are blocked until you ask for them, so senders can't tell when you opened their mail.
  */
 @SuppressLint("SetJavaScriptEnabled")
 @Composable
 private fun MessageBody(hz: HazeState, body: Body) {
     val html = body.html
     var images by remember { mutableStateOf(false) }
+    var original by remember { mutableStateOf(false) }
+    val darkUi = MaterialTheme.colorScheme.background.luminance() < 0.5f
+    val dark = darkUi && !original
     val hasImages = html != null && html.contains("<img", ignoreCase = true)
-    if (hasImages && !images) {
-        GlassPillButton(hz, Icons.Outlined.Image, "Show images", Modifier.padding(bottom = 10.dp)) { images = true }
+    if ((hasImages && !images) || darkUi) {
+        Row(Modifier.padding(bottom = 10.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            if (hasImages && !images) GlassPillButton(hz, Icons.Outlined.Image, "Show images") { images = true }
+            if (darkUi) GlassPillButton(
+                hz, if (original) Icons.Outlined.DarkMode else Icons.Outlined.LightMode,
+                if (original) "Dark" else "Original colours",
+            ) { original = !original }
+        }
     }
     val doc = remember(body) {
         val css = "<meta name=\"viewport\" content=\"width=device-width, initial-scale=1\"><style>" +
@@ -178,26 +194,42 @@ private fun MessageBody(hz: HazeState, body: Body) {
             "img{max-width:100%!important;height:auto!important}table{max-width:100%!important}pre{white-space:pre-wrap}a{color:#1a73e8}</style>"
         css + (html ?: TextUtil.plainToHtml(body.text.orEmpty()))
     }
-    AndroidView(
-        modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(22.dp)).background(Color.White),
-        factory = { ctx ->
-            WebView(ctx).apply {
-                settings.javaScriptEnabled = false
-                settings.allowFileAccess = false
-                settings.allowContentAccess = false
-                settings.blockNetworkImage = true
-                setBackgroundColor(android.graphics.Color.WHITE)
-                isVerticalScrollBarEnabled = false
-                webViewClient = object : WebViewClient() {
-                    override fun shouldOverrideUrlLoading(view: WebView, request: WebResourceRequest): Boolean {
-                        runCatching { ctx.startActivity(Intent(Intent.ACTION_VIEW, request.url).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) }
-                        return true
+    val cardColor = if (dark) Color(0xFF121212) else Color.White
+    // Recreated when switching, because the WebView takes its light/dark theme from the context it is made with.
+    key(dark) {
+        AndroidView(
+            modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(22.dp)).background(cardColor),
+            factory = { base ->
+                val ctx = android.view.ContextThemeWrapper(base, if (dark) app.onebox.R.style.Theme_Onebox_MailDark else app.onebox.R.style.Theme_Onebox_MailLight)
+                WebView(ctx).apply {
+                    settings.javaScriptEnabled = false
+                    settings.allowFileAccess = false
+                    settings.allowContentAccess = false
+                    settings.blockNetworkImage = !images
+                    applyDarkMode(settings, dark)
+                    setBackgroundColor(cardColor.toArgb())
+                    isVerticalScrollBarEnabled = false
+                    webViewClient = object : WebViewClient() {
+                        override fun shouldOverrideUrlLoading(view: WebView, request: WebResourceRequest): Boolean {
+                            runCatching { base.startActivity(Intent(Intent.ACTION_VIEW, request.url).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) }
+                            return true
+                        }
                     }
+                    loadDataWithBaseURL(null, doc, "text/html", "utf-8", null)
                 }
-                loadDataWithBaseURL(null, doc, "text/html", "utf-8", null)
-            }
-        },
-        // Unblocking fetches the images already in the page.
-        update = { wv -> if (wv.settings.blockNetworkImage == images) wv.settings.blockNetworkImage = !images },
-    )
+            },
+            // Unblocking fetches the images already in the page.
+            update = { wv -> if (wv.settings.blockNetworkImage == images) wv.settings.blockNetworkImage = !images },
+        )
+    }
+}
+
+/** Android 13+: algorithmic darkening (needs the dark context theme). Android 12: the older force-dark switch. */
+@Suppress("DEPRECATION")
+private fun applyDarkMode(settings: android.webkit.WebSettings, dark: Boolean) {
+    if (WebViewFeature.isFeatureSupported(WebViewFeature.ALGORITHMIC_DARKENING)) {
+        WebSettingsCompat.setAlgorithmicDarkeningAllowed(settings, dark)
+    } else if (WebViewFeature.isFeatureSupported(WebViewFeature.FORCE_DARK)) {
+        WebSettingsCompat.setForceDark(settings, if (dark) WebSettingsCompat.FORCE_DARK_ON else WebSettingsCompat.FORCE_DARK_OFF)
+    }
 }
