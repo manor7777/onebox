@@ -70,6 +70,13 @@ data class FolderInfo(val fullName: String, val label: String, val kind: FolderK
 /** Which list the main screen shows: null in the UI means the unified inbox. */
 data class FolderRef(val accountId: String, val fullName: String, val label: String) {
     val key get() = "$accountId\u0001$fullName"
+    /** Every account's Spam/Junk folder merged into one list. */
+    val isUnifiedSpam get() = accountId == UNIFIED
+
+    companion object {
+        const val UNIFIED = "*"
+        val unifiedSpam = FolderRef(UNIFIED, "spam", "Spam & junk")
+    }
 }
 
 /** The highest UID already seen in an account's inbox, so only mail that arrives later is notified. */
@@ -104,7 +111,7 @@ object Folders {
             "sent", "sent items", "sent messages", "sent mail" -> FolderKind.Sent
             "drafts", "draft" -> FolderKind.Drafts
             "trash", "deleted items", "deleted messages", "bin", "deleted" -> FolderKind.Trash
-            "junk", "spam", "junk e-mail", "junk email", "bulk mail" -> FolderKind.Spam
+            "junk", "spam", "junk e-mail", "junk email", "junk mail", "spam mail", "bulk mail", "bulk" -> FolderKind.Spam
             "archive", "archives" -> FolderKind.Archive
             "all mail" -> FolderKind.All
             "starred", "flagged" -> FolderKind.Starred

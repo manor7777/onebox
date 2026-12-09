@@ -21,6 +21,10 @@ import androidx.compose.material3.pulltorefresh.PullToRefreshDefaults
 import androidx.compose.material3.pulltorefresh.rememberPullToRefreshState
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
+import kotlin.math.roundToInt
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.foundation.gestures.draggable
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
@@ -66,7 +70,7 @@ fun InboxScreen(
             hz,
             header = {
                 PageHeaderRow(
-                    title = folder?.let { f -> if (multi) "${f.label} · ${byId[f.accountId]?.tag.orEmpty()}" else f.label } ?: "Inbox",
+                    title = folder?.let { f -> if (multi && !f.isUnifiedSpam) "${f.label} · ${byId[f.accountId]?.tag.orEmpty()}" else f.label } ?: "Inbox",
                     modifier = Modifier.padding(horizontal = 12.dp),
                     leading = { GlassIconButton(hz, Icons.Outlined.Menu, "Folders", Modifier.padding(end = 12.dp), onClick = onMenu) },
                 )
@@ -111,7 +115,7 @@ fun InboxScreen(
                         else -> items(items, key = { it.key }) { m ->
                             val acct = byId[m.accountId]
                             SwipeActions(m, inInbox = folder == null, left = swipeLeft, right = swipeRight) {
-                                MailRow(m, acct, showAccount = multi && folder == null) { onOpen(m) }
+                                MailRow(m, acct, showAccount = multi && (folder == null || folder.isUnifiedSpam)) { onOpen(m) }
                             }
                         }
                     }
@@ -126,58 +130,100 @@ fun InboxScreen(
     }
 }
 
-/** Swipe actions, chosen in Settings. Archive only applies in the inbox; elsewhere it does nothing. */
-@OptIn(ExperimentalMaterial3Api::class)
+/**
+ * Swipe actions (chosen in Settings), Gmail-style and deliberately hard to trigger by accident: the row must be dragged
+ * past [SWIPE_TRIGGER] of its width; a quick flick does nothing. Crossing the line gives a haptic tick and the icon
+ * grows, so you know letting go will act; drag back to cancel. Archive only applies in the inbox.
+ */
 @Composable
 private fun SwipeActions(m: MailItem, inInbox: Boolean, left: String, right: String, content: @Composable () -> Unit) {
     val scope = rememberCoroutineScope()
+    val view = androidx.compose.ui.platform.LocalView.current
     fun effective(a: String) = if (a == "archive" && !inInbox) "none" else a
     val l = effective(left); val r = effective(right)
     val item by rememberUpdatedState(m)
-    // The state's callback is created once; read the current settings through these.
     val curL by rememberUpdatedState(l)
     val curR by rememberUpdatedState(r)
-    val state = rememberSwipeToDismissBoxState(confirmValueChange = { v ->
-        val action = when (v) {
-            SwipeToDismissBoxValue.StartToEnd -> curR
-            SwipeToDismissBoxValue.EndToStart -> curL
-            SwipeToDismissBoxValue.Settled -> return@rememberSwipeToDismissBoxState false
+    var width by remember { mutableIntStateOf(1) }
+    var drag by remember { mutableFloatStateOf(0f) }
+    var armed by remember { mutableStateOf(false) }
+    val trigger = width * SWIPE_TRIGGER
+    val dragState = androidx.compose.foundation.gestures.rememberDraggableState { d ->
+        val next = drag + d
+        // Only directions that have an action move; the other way barely budges.
+        drag = when {
+            next > 0 && curR == "none" -> 0f
+            next < 0 && curL == "none" -> 0f
+            else -> next.coerceIn(-width.toFloat(), width.toFloat())
         }
-        when (action) {
-            "archive" -> { scope.launch { Mail.archive(item) }; true }
-            "delete" -> { scope.launch { Mail.delete(item) }; true }
-            // Read/unread keeps the row: let it spring back.
-            "read" -> { scope.launch { Mail.setSeen(item, !item.seen) }; false }
-            else -> false
+        val now = kotlin.math.abs(drag) >= trigger
+        if (now != armed) {
+            armed = now
+            view.performHapticFeedback(if (now) android.view.HapticFeedbackConstants.CONTEXT_CLICK else android.view.HapticFeedbackConstants.CLOCK_TICK)
         }
-    })
-    SwipeToDismissBox(
-        state = state,
-        enableDismissFromStartToEnd = r != "none",
-        enableDismissFromEndToStart = l != "none",
-        backgroundContent = {
-            val start = state.dismissDirection == SwipeToDismissBoxValue.StartToEnd
-            val action = if (start) r else l
+    }
+    val goingRight = drag > 0
+    val action = if (goingRight) r else l
+    Box(Modifier.fillMaxWidth().onSizeChanged { width = it.width.coerceAtLeast(1) }) {
+        if (drag != 0f && action != "none") {
             val (icon, label) = when (action) {
                 "archive" -> Icons.Outlined.Archive to "Archive"
                 "delete" -> Icons.Outlined.Delete to "Delete"
-                "read" -> (if (m.seen) Icons.Outlined.MarkEmailUnread else Icons.Outlined.MarkEmailRead) to (if (m.seen) "Mark unread" else "Mark read")
-                else -> null to ""
+                else -> (if (m.seen) Icons.Outlined.MarkEmailUnread else Icons.Outlined.MarkEmailRead) to (if (m.seen) "Mark unread" else "Mark read")
             }
-            val bg = if (action == "delete") MaterialTheme.colorScheme.errorContainer else MaterialTheme.colorScheme.primaryContainer
-            val fg = if (action == "delete") MaterialTheme.colorScheme.onErrorContainer else MaterialTheme.colorScheme.onPrimaryContainer
+            val cs = MaterialTheme.colorScheme
+            val bg = when {
+                !armed -> cs.surfaceContainerHighest
+                action == "delete" -> cs.errorContainer
+                else -> cs.primaryContainer
+            }
+            val fg = when {
+                !armed -> cs.onSurfaceVariant
+                action == "delete" -> cs.onErrorContainer
+                else -> cs.onPrimaryContainer
+            }
+            val scale by androidx.compose.animation.core.animateFloatAsState(if (armed) 1.2f else 0.9f, label = "swipeIcon")
             Row(
-                Modifier.fillMaxSize().clip(RoundedCornerShape(22.dp)).background(bg).padding(horizontal = 24.dp),
-                horizontalArrangement = if (start) Arrangement.Start else Arrangement.End, verticalAlignment = Alignment.CenterVertically,
+                Modifier.matchParentSize().clip(RoundedCornerShape(22.dp)).background(bg).padding(horizontal = 24.dp),
+                horizontalArrangement = if (goingRight) Arrangement.Start else Arrangement.End, verticalAlignment = Alignment.CenterVertically,
             ) {
-                if (icon != null) {
-                    Icon(icon, null, tint = fg)
-                    Text(label, Modifier.padding(start = 10.dp), color = fg, fontWeight = FontWeight.SemiBold)
-                }
+                Icon(icon, null, Modifier.graphicsLayer { scaleX = scale; scaleY = scale }, tint = fg)
+                Text(label, Modifier.padding(start = 10.dp), color = fg, fontWeight = FontWeight.SemiBold)
             }
-        },
-    ) { content() }
+        }
+        Box(
+            Modifier
+                .offset { androidx.compose.ui.unit.IntOffset(drag.roundToInt(), 0) }
+                .draggable(
+                    state = dragState,
+                    orientation = androidx.compose.foundation.gestures.Orientation.Horizontal,
+                    onDragStopped = { _ ->
+                        // Velocity is ignored on purpose: only the distance decides.
+                        val act = when {
+                            drag >= trigger -> curR
+                            drag <= -trigger -> curL
+                            else -> "none"
+                        }
+                        val sign = if (drag > 0) 1f else -1f
+                        armed = false
+                        when (act) {
+                            "archive", "delete" -> {
+                                androidx.compose.animation.core.animate(drag, sign * width, animationSpec = androidx.compose.animation.core.tween(160)) { v, _ -> drag = v }
+                                scope.launch { if (act == "archive") Mail.archive(item) else Mail.delete(item); drag = 0f } // back in place if the server refused and the row stays
+                            }
+                            else -> {
+                                if (act == "read") scope.launch { Mail.setSeen(item, !item.seen) }
+                                androidx.compose.animation.core.animate(drag, 0f, animationSpec = androidx.compose.animation.core.spring(dampingRatio = 0.7f)) { v, _ -> drag = v }
+                            }
+                        }
+                    },
+                ),
+        ) { content() }
+    }
 }
+
+/** How far (share of the row's width) a swipe must go before letting go acts. */
+private const val SWIPE_TRIGGER = 0.4f
 
 /** A sender's colour for the avatar, stable per address. */
 fun avatarColor(addr: String): Color = Color.hsl(((addr.lowercase().hashCode() and 0x7fffffff) % 360).toFloat(), 0.45f, 0.52f)

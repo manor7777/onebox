@@ -20,6 +20,7 @@ import androidx.compose.material.icons.filled.Star
 import androidx.compose.material.icons.outlined.Archive
 import androidx.compose.material.icons.outlined.AttachFile
 import androidx.compose.material.icons.outlined.Delete
+import androidx.compose.material.icons.outlined.MoveToInbox
 import androidx.compose.material.icons.outlined.Image
 import androidx.compose.material.icons.outlined.DarkMode
 import androidx.compose.material.icons.outlined.LightMode
@@ -65,6 +66,7 @@ fun MessageScreen(
 ) {
     val hz = remember { HazeState() }
     val scope = rememberCoroutineScope()
+    val ctx = androidx.compose.ui.platform.LocalContext.current
     val inbox by Mail.inbox.collectAsStateWithLifecycle()
     val lists by Mail.folderLists.collectAsStateWithLifecycle()
     val accounts by Mail.accounts.collectAsStateWithLifecycle()
@@ -90,6 +92,11 @@ fun MessageScreen(
                     if (m != null) {
                         Row(Modifier.glass(hz).padding(horizontal = 4.dp), verticalAlignment = Alignment.CenterVertically) {
                             if (folderKind == FolderKind.Inbox) HeaderAction(Icons.Outlined.Archive, "Archive") { scope.launch { Mail.archive(m) }; onBack() }
+                            if (folderKind == FolderKind.Spam) HeaderAction(Icons.Outlined.MoveToInbox, "Not spam") {
+                                scope.launch { Mail.notSpam(m) }
+                                android.widget.Toast.makeText(ctx, "Moved to the inbox", android.widget.Toast.LENGTH_SHORT).show()
+                                onBack()
+                            }
                             HeaderAction(Icons.Outlined.Delete, "Delete") { scope.launch { Mail.delete(m) }; onBack() }
                             HeaderAction(Icons.Outlined.MarkEmailUnread, "Mark unread") { scope.launch { Mail.setSeen(m, false) }; onBack() }
                             HeaderAction(if (m.flagged) Icons.Filled.Star else Icons.Outlined.StarOutline, if (m.flagged) "Unstar" else "Star",

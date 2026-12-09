@@ -30,6 +30,11 @@ class LogicTest {
         assertEquals(FolderKind.All, Folders.kindOf("[Gmail]/All Mail", "All Mail", listOf("\\All")))
         assertEquals(FolderKind.Trash, Folders.kindOf("Deleted Items", "Deleted Items", emptyList()))
         assertEquals(FolderKind.Other, Folders.kindOf("Receipts", "Receipts", emptyList()))
+        // Spam is often called junk (Outlook, iCloud) or bulk (Yahoo).
+        assertEquals(FolderKind.Spam, Folders.kindOf("Junk", "Junk", emptyList()))
+        assertEquals(FolderKind.Spam, Folders.kindOf("Junk Email", "Junk Email", emptyList()))
+        assertEquals(FolderKind.Spam, Folders.kindOf("Bulk", "Bulk", emptyList()))
+        assertEquals(FolderKind.Spam, Folders.kindOf("Weird", "Weird", listOf("\\Junk")))
         val sorted = Folders.sorted(listOf(FolderInfo("b", "Zeta", FolderKind.Other), FolderInfo("t", "Trash", FolderKind.Trash), FolderInfo("s", "Sent", FolderKind.Sent)))
         assertEquals(listOf("Sent", "Trash", "Zeta"), sorted.map { it.label })
     }
