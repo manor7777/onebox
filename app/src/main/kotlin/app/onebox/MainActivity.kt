@@ -20,8 +20,21 @@ class MainActivity : ComponentActivity() {
     private val launch = MutableStateFlow<Launch?>(null)
 
     override fun onCreate(savedInstanceState: Bundle?) {
-        enableEdgeToEdge()
         super.onCreate(savedInstanceState)
+        // If the previous run crashed, show the trace (selectable) once instead of launching, then clear it.
+        val crash = java.io.File(filesDir, "crash.txt")
+        if (crash.exists()) {
+            val text = crash.readText(); crash.delete()
+            setContentView(android.widget.ScrollView(this).apply {
+                setPadding(32, 96, 32, 32)
+                addView(android.widget.TextView(context).apply {
+                    this.text = "Onebox crashed last time. Long-press to copy this and send it over. Relaunch the app to try again.\n\n$text"
+                    setTextIsSelectable(true); textSize = 11f
+                })
+            })
+            return
+        }
+        enableEdgeToEdge()
         Mail.init(this)
         if (savedInstanceState == null) handle(intent)
         setContent {
@@ -42,7 +55,7 @@ class MainActivity : ComponentActivity() {
     override fun onResume() {
         super.onResume()
         // In the foreground Android always lets us (re)start the push service.
-        Push.ensure(this)
+        runCatching { Push.ensure(this) }
     }
 
     private fun handle(i: Intent?) {
