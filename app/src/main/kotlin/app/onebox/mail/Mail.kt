@@ -3,6 +3,7 @@ package app.onebox.mail
 import android.content.Context
 import app.onebox.data.Account
 import app.onebox.data.Baseline
+import app.onebox.data.BodyCache
 import app.onebox.data.CacheFile
 import app.onebox.data.FolderInfo
 import app.onebox.data.FolderKind
@@ -77,6 +78,8 @@ object Mail {
         val ids = accounts.value.map { it.id }.toSet()
         inboxes.value = c.inbox.filterKeys { it in ids }
         folders.value = c.folders.filterKeys { it in ids }
+        folderLists.value = c.lists.filterKeys { k -> k.substringBefore('\u0001') in ids || k.startsWith(FolderRef.UNIFIED) }
+        bodies = BodyCache(java.io.File(app.cacheDir, "bodies"))
         baselines.putAll(c.baselines.filterKeys { it in ids })
         scope.launch { while (true) { kotlinx.coroutines.delay(10 * 60_000L); syncSpamQuietly() } }
     }
@@ -85,7 +88,7 @@ object Mail {
     fun password(a: Account): String = store.password(a.id) ?: error("No password saved for ${a.email}. Remove and add the account again.")
 
     private fun persist() {
-        store.saveCache(CacheFile(inboxes.value, folders.value, HashMap(baselines)))
+        store.saveCache(CacheFile(inboxes.value, folders.value, folderLists.value.mapValues { it.value.take(Imap.LIST_SIZE) }, HashMap(baselines)))
     }
 
     fun setStatus(accountId: String, s: PushStatus) = status.update { it + (accountId to s) }
@@ -119,6 +122,7 @@ object Mail {
         folderLists.update { m -> m.filterKeys { !it.startsWith("$id\u0001") } }
         status.update { it - id }
         baselines.remove(id)
+        runCatching { bodies.removeAccount(id) }
         uiStores.remove(id)?.let { s -> scope.launch { runCatching { s.close() } } }
         Notifier.cancelAccount(id)
         scope.launch { persist() }
@@ -178,6 +182,7 @@ object Mail {
         if (notify) Notifier.newMail(a, fresh.mapNotNull { byKey[it.key] })
         Notifier.dropStale(a.id, items)
         syncSpamQuietly()
+        prefetchBodies(a)
     }
 
     fun isReady() = ::app.isInitialized
@@ -277,18 +282,65 @@ object Mail {
     // ---------------------------------------------------------------- reading and actions
 
     /** Downloads the message text and marks it read. */
+    /**
+     * The message's text. From the phone's cache when it's there (instant, also offline); otherwise from the server, and
+     * then kept. Marking it read happens in the background so it never delays showing the message.
+     */
     suspend fun open(item: MailItem): Body = withContext(Dispatchers.IO) {
         val a = account(item.accountId) ?: error("Account removed")
-        val body = withFolder(a, item.folder, Folder.READ_WRITE) { _, f ->
-            val m = f.getMessageByUID(item.uid) ?: error("This message is no longer on the server.")
-            val b = Imap.body(m)
-            if (!item.seen) m.setFlag(Flags.Flag.SEEN, true)
-            b
+        val cached = bodies.get(a.id, item.key)
+        val body = if (cached != null) {
+            if (!item.seen) scope.launch { runCatching { markSeenOnServer(a, item) }.onFailure { messages.tryEmit(Imap.friendly(it)) } }
+            cached
+        } else {
+            withFolder(a, item.folder, Folder.READ_WRITE) { _, f ->
+                val m = f.getMessageByUID(item.uid) ?: error("This message is no longer on the server.")
+                val b = Imap.body(m)
+                if (!item.seen) m.setFlag(Flags.Flag.SEEN, true)
+                b
+            }.also { bodies.put(a.id, item.key, it) }
         }
         patch(item.key) { it.copy(seen = true, snippet = it.snippet ?: TextUtil.snippet(body.plain)) }
         Notifier.cancel(item.key)
         body
     }
+
+    private fun markSeenOnServer(a: Account, item: MailItem) = withFolder(a, item.folder, Folder.READ_WRITE) { _, f ->
+        f.getMessageByUID(item.uid)?.setFlag(Flags.Flag.SEEN, true)
+    }
+
+    // ---------------------------------------------------------------- offline cache
+
+    lateinit var bodies: BodyCache; private set
+    private val prefetching = java.util.concurrent.ConcurrentHashMap.newKeySet<String>()
+
+    /** The newest messages fetched at once; the rest of the chosen cache size follows in the background. */
+    const val FIRST_BATCH = 10
+
+    /**
+     * Downloads the text of the newest inbox messages that aren't on the phone yet: the first [FIRST_BATCH] straight away,
+     * then up to the size chosen in Settings, one message at a time over its own connection so push is never held up.
+     */
+    fun prefetchBodies(a: Account) {
+        if (!prefetching.add(a.id)) return
+        scope.launch {
+            try {
+                val limit = prefs.cacheSize.value
+                val want = inboxes.value[a.id].orEmpty().sortedByDescending { it.date }.take(limit).filter { !bodies.has(a.id, it.key) }
+                if (want.isNotEmpty()) withFolder(a, "INBOX", Folder.READ_ONLY) { _, f ->
+                    for (m in want) {
+                        if (account(a.id) == null || prefs.cacheSize.value < limit) break
+                        val msg = runCatching { f.getMessageByUID(m.uid) }.getOrNull() ?: continue
+                        runCatching { Imap.body(msg) }.getOrNull()?.let { bodies.put(a.id, m.key, it) }
+                    }
+                }
+                bodies.trim(maxOf(300, limit * accounts.value.size.coerceAtLeast(1) * 2))
+            } catch (_: Exception) {
+            } finally { prefetching.remove(a.id) }
+        }
+    }
+
+    fun clearBodyCache() { bodies.clear() }
 
     private fun patch(key: String, fn: (MailItem) -> MailItem) {
         inboxes.update { m -> m.mapValues { (_, l) -> l.map { if (it.key == key) fn(it) else it } } }

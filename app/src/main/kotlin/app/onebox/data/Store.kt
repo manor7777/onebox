@@ -54,6 +54,8 @@ private data class AccountsFile(val accounts: List<Account> = emptyList(), val s
 data class CacheFile(
     val inbox: Map<String, List<MailItem>> = emptyMap(),
     val folders: Map<String, List<FolderInfo>> = emptyMap(),
+    /** The lists of non-inbox folders and Spam & junk, keyed like Mail.folderLists, so they show at once too. */
+    val lists: Map<String, List<MailItem>> = emptyMap(),
     val baselines: Map<String, Baseline> = emptyMap(),
 )
 
@@ -128,6 +130,13 @@ class Prefs(ctx: Context) {
         trustedSenders.value = now
         sp.edit().putStringSet("trusted_senders", now).apply()
     }
+
+    /**
+     * How many of the newest messages per account are kept on the phone with their full text, so they open instantly and
+     * offline. The newest [FIRST_BATCH] are fetched first, the rest follows quietly in the background.
+     */
+    val cacheSize = MutableStateFlow(sp.getInt("cache_size", 50))
+    fun setCacheSize(n: Int) { cacheSize.value = n; sp.edit().putInt("cache_size", n).apply() }
 
     /** Accounts opened up in the menu (the rest show only their name, so folders don't fill the menu). */
     val expanded = MutableStateFlow(sp.getStringSet("expanded_accounts", emptySet())!!.toSet())
