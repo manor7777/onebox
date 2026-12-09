@@ -206,7 +206,8 @@ object Mail {
         }
     }
 
-    suspend fun loadFolder(ref: FolderRef) = withContext(Dispatchers.IO) {
+    suspend fun loadFolder(ref: FolderRef): Unit = withContext(Dispatchers.IO) {
+        if (ref.isUnifiedSpam) { loadUnifiedSpam(ref); return@withContext }
         val a = account(ref.accountId) ?: return@withContext
         loadingFolder.value = ref.key
         try {
@@ -221,6 +222,34 @@ object Mail {
             folderLists.update { it + (ref.key to list) }
         } catch (e: Exception) {
             messages.tryEmit(Imap.friendly(e))
+        } finally {
+            loadingFolder.value = null
+        }
+    }
+
+    /** Every account's Spam/Junk folder, merged newest first (each message keeps its account tag). */
+    private suspend fun loadUnifiedSpam(ref: FolderRef) = withContext(Dispatchers.IO) {
+        loadingFolder.value = ref.key
+        try {
+            val known = folderLists.value[ref.key].orEmpty().associateBy { it.key }
+            val parts = accounts.value.map { a ->
+                async {
+                    runCatching {
+                        withStore(a) { s ->
+                            val spam = folderOf(a, s, FolderKind.Spam) ?: return@withStore emptyList()
+                            val f = s.getFolder(spam.fullName) as IMAPFolder
+                            f.open(Folder.READ_ONLY)
+                            try {
+                                Imap.latest(f, a).mapIndexed { i, it ->
+                                    val snip = known[it.key]?.snippet ?: if (i < 15) runCatching { f.getMessageByUID(it.uid)?.let(Imap::snippetOf) }.getOrNull() else null
+                                    it.copy(snippet = snip)
+                                }
+                            } finally { runCatching { f.close(false) } }
+                        }
+                    }.onFailure { messages.tryEmit("${a.email}: ${Imap.friendly(it)}") }.getOrDefault(emptyList())
+                }
+            }.awaitAll()
+            folderLists.update { it + (ref.key to parts.flatten().sortedByDescending { m -> m.date }) }
         } finally {
             loadingFolder.value = null
         }
@@ -286,6 +315,11 @@ object Mail {
             ?: s.getFolder("Archive").also { if (!it.exists()) it.create(Folder.HOLDS_MESSAGES); folders.update { m2 -> m2 - a.id } }
         if (dest.fullName == f.fullName) return@act
         Imap.move(f, arrayOf(m), dest)
+    }
+
+    /** Out of Spam/Junk and back into the account's inbox. */
+    suspend fun notSpam(item: MailItem) = act(item, { drop(item.key) }) { s, f, m ->
+        Imap.move(f, arrayOf(m), s.getFolder("INBOX"))
     }
 
     /** To Trash; in Trash (or with no Trash folder) it is deleted for good. */

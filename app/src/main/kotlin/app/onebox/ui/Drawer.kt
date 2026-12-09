@@ -65,6 +65,8 @@ fun FolderDrawer(
     ) {
         Text("Onebox", Modifier.padding(start = 12.dp, top = 8.dp, bottom = 16.dp), style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Bold)
         DrawerItem(Icons.Outlined.Inbox, "Inbox", selected == null, badge = unread.takeIf { it > 0 }?.toString()) { onSelect(null) }
+        // One Spam & junk for every account, right under the inbox.
+        if (accounts.isNotEmpty()) DrawerItem(FolderKind.Spam.icon(), FolderRef.unifiedSpam.label, selected?.isUnifiedSpam == true) { onSelect(FolderRef.unifiedSpam) }
         for (a in accounts) {
             Spacer(Modifier.height(18.dp))
             Row(Modifier.padding(start = 14.dp, bottom = 6.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -75,7 +77,8 @@ fun FolderDrawer(
                 )
                 StatusDot(status[a.id])
             }
-            val list = folders[a.id].orEmpty().filter { it.kind != FolderKind.Inbox }
+            // Inbox and Spam are unified above.
+            val list = folders[a.id].orEmpty().filter { it.kind != FolderKind.Inbox && it.kind != FolderKind.Spam }
             if (list.isEmpty()) Text("Folders appear after the first sync", Modifier.padding(start = 14.dp, top = 4.dp), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
             for (f in list) {
                 val ref = FolderRef(a.id, f.fullName, f.label)
