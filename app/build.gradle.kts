@@ -46,8 +46,10 @@ android {
     buildFeatures { compose = true }
     packaging {
         resources {
-            // JavaMail and its activation jar both ship these.
-            excludes += setOf("META-INF/LICENSE.md", "META-INF/NOTICE.md", "META-INF/LICENSE", "META-INF/NOTICE", "META-INF/mailcap", "META-INF/javamail.*")
+            // JavaMail and its activation jar both ship these licence files. Never exclude META-INF/mailcap or
+            // META-INF/javamail.*: JavaMail needs them to find its IMAP/SMTP providers and to decode message bodies.
+            excludes += setOf("META-INF/LICENSE.md", "META-INF/NOTICE.md", "META-INF/LICENSE", "META-INF/NOTICE")
+            merges += setOf("META-INF/mailcap", "META-INF/mailcap.default", "META-INF/mimetypes.default", "META-INF/javamail.providers", "META-INF/javamail.default.providers", "META-INF/javamail.default.address.map", "META-INF/javamail.address.map", "META-INF/javamail.charset.map")
         }
     }
     dependenciesInfo { includeInApk = false; includeInBundle = false }
