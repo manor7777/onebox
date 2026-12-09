@@ -105,13 +105,25 @@ fun SettingsScreen(onBack: () -> Unit, onAddAccount: () -> Unit) {
                             Text("Push (IMAP IDLE)", fontWeight = FontWeight.SemiBold)
                             Text(
                                 "Keeps a connection open to each mail server, so new mail arrives in seconds instead of every 15 minutes. " +
-                                    "Android shows a quiet \"Instant mail\" notification while it runs; you can hide it by long-pressing it and turning off \"Push service\". " +
+                                    "Android requires a notification while it runs, so Onebox keeps it as quiet as possible (no sound, no status bar icon). You can hide it completely below. " +
                                     "Off: Onebox checks about every 15 minutes.",
                                 style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
                             )
                         }
                         GlassSwitch(push, Modifier.padding(start = 12.dp)) { Mail.prefs.setPush(it); Push.ensure(ctx) }
                     }
+                    GlassPillButton(hz, null, "Hide the \"Instant mail\" notification") {
+                        // The push service keeps running with the channel off; Android just stops showing the notification.
+                        ctx.startActivity(
+                            Intent(Settings.ACTION_CHANNEL_NOTIFICATION_SETTINGS)
+                                .putExtra(Settings.EXTRA_APP_PACKAGE, ctx.packageName).putExtra(Settings.EXTRA_CHANNEL_ID, app.onebox.push.Notifier.CH_PUSH),
+                        )
+                    }
+                    Text(
+                        "Opens the \"Push service\" notification settings: turn it off and the notification disappears while instant mail keeps working. " +
+                            "(It can still be seen under Android's active apps list.)",
+                        style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
                     CheckRow(
                         ok = batteryOk, title = "Battery: Unrestricted",
                         okText = "Android won't put the push connection to sleep.",
