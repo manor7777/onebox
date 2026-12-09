@@ -47,7 +47,7 @@ Download the APK from the [latest release](https://github.com/manor7777/onebox/r
 
 ## Building and releasing
 
-- Every push runs the *Build APK* workflow: unit tests, then a signed release APK uploaded as an artifact.
+- Every push runs the *Build APK* workflow: unit tests, then a release APK signed with the release key, uploaded as an artifact. Without the signing secrets it only checks that the code compiles and publishes nothing: there are never debug-signed APKs, so every APK installs over the last one.
 - To publish a release: **Actions → Build APK → Run workflow**, tick **release**. Version = `0.1.<run number>`.
 - Signing uses the repository secrets `KEYSTORE_B64` (base64 of the `.jks`), `KEYSTORE_PASSWORD`, `KEY_ALIAS` and `KEY_PASSWORD`. Keep a backup of the keystore: Android only accepts updates signed with the same key.
 - Locally: `./gradlew assembleDebug` (needs the Android SDK).
