@@ -1,10 +1,8 @@
 <div align="center">
 
-<img src="docs/logo.svg" width="112" alt="Onebox logo">
+<img src="docs/banner.svg" alt="Onebox: one inbox for all your mail">
 
-# Onebox
-
-**One inbox for all your mail.** Instant, simple, glass.
+<br>
 
 A deliberately small Android mail app: add your accounts, and everything lands in a single unified inbox, the moment it arrives.
 
