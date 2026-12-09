@@ -22,6 +22,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
@@ -67,6 +68,11 @@ object Mail {
     private val syncLocks = ConcurrentHashMap<String, Any>()
     private val uiStores = ConcurrentHashMap<String, IMAPStore>()
     private val uiLocks = ConcurrentHashMap<String, Any>()
+    private val uiLastUse = ConcurrentHashMap<String, Long>()
+
+    /** True while the app is on screen. Background work that only the open UI needs (the Spam list) waits for it. */
+    @Volatile private var uiVisible = false
+    fun setVisible(v: Boolean) { uiVisible = v; if (v && ::app.isInitialized) syncSpamQuietly() }
 
     fun init(ctx: Context) {
         if (::app.isInitialized) return
@@ -81,15 +87,37 @@ object Mail {
         folderLists.value = c.lists.filterKeys { k -> k.substringBefore('\u0001') in ids || k.startsWith(FolderRef.UNIFIED) }
         bodies = BodyCache(java.io.File(app.cacheDir, "bodies"))
         baselines.putAll(c.baselines.filterKeys { it in ids })
-        scope.launch { while (true) { kotlinx.coroutines.delay(10 * 60_000L); syncSpamQuietly() } }
+        scope.launch {
+            var tick = 0
+            while (true) {
+                delay(60_000L)
+                closeIdleStores()
+                if (++tick % 10 == 0) syncSpamQuietly()
+            }
+        }
     }
 
     fun account(id: String) = accounts.value.firstOrNull { it.id == id }
     fun password(a: Account): String = store.password(a.id) ?: error("No password saved for ${a.email}. Remove and add the account again.")
 
+    private val persistPending = java.util.concurrent.atomic.AtomicBoolean(false)
+    private val persistLock = Any()
+
+    /** Saves the lists shortly: a burst of changes (a sync, its snippets, the prefetch) becomes one write. */
     private fun persist() {
-        store.saveCache(CacheFile(inboxes.value, folders.value, folderLists.value.mapValues { it.value.take(Imap.LIST_SIZE) }, HashMap(baselines)))
+        if (persistPending.compareAndSet(false, true)) scope.launch { delay(800); persistNow() }
     }
+
+    /** Saves right now. The snapshot is taken inside the lock, so an older state can never be written after a newer one. */
+    fun persistNow() {
+        persistPending.set(false)
+        synchronized(persistLock) {
+            store.saveCache(CacheFile(inboxes.value, folders.value, folderLists.value.mapValues { it.value.take(Imap.LIST_SIZE) }, HashMap(baselines)))
+        }
+    }
+
+    private fun alive(a: Account) = accounts.value.any { it.id == a.id }
+    private fun setFolders(a: Account, list: List<FolderInfo>) = folders.update { if (alive(a)) it + (a.id to list) else it }
 
     fun setStatus(accountId: String, s: PushStatus) = status.update { it + (accountId to s) }
 
@@ -107,7 +135,7 @@ object Mail {
             store.save(a, password)
             accounts.value = store.accounts()
             folders.update { it + (a.id to fl) }
-            persist()
+            persistNow()
             null
         } catch (e: Exception) {
             Imap.friendly(e)
@@ -125,7 +153,7 @@ object Mail {
         runCatching { bodies.removeAccount(id) }
         uiStores.remove(id)?.let { s -> scope.launch { runCatching { s.close() } } }
         Notifier.cancelAccount(id)
-        scope.launch { persist() }
+        scope.launch { persistNow() }
     }
 
     // ---------------------------------------------------------------- connections for the UI
@@ -141,6 +169,17 @@ object Mail {
             runCatching { s.close() }
             s = fresh()
             block(s)
+        } finally {
+            uiLastUse[a.id] = System.currentTimeMillis()
+        }
+    }
+
+    /** The UI's cached connections are closed after a few idle minutes (servers such as Gmail limit connections per account). */
+    private fun closeIdleStores() {
+        for (id in uiStores.keys.toList()) {
+            synchronized(uiLocks.getOrPut(id) { Any() }) {
+                if (System.currentTimeMillis() - (uiLastUse[id] ?: 0L) > 3 * 60_000L) uiStores.remove(id)?.let { runCatching { it.close() } }
+            }
         }
     }
 
@@ -158,26 +197,34 @@ object Mail {
      * Used both by pull-to-refresh and by the push connection after every IDLE wake-up.
      */
     fun syncOpenInbox(a: Account, f: IMAPFolder, notify: Boolean) = synchronized(syncLocks.getOrPut(a.id) { Any() }) {
+        if (!alive(a)) return@synchronized
         val fetched = Imap.latest(f, a)
-        val known = inboxes.value[a.id].orEmpty().associateBy { it.key }
+        val before = inboxes.value[a.id].orEmpty()
+        val known = before.associateBy { it.key }
         var items = fetched.map { it.copy(snippet = known[it.key]?.snippet) }
         val uv = f.uidValidity
         val bl = baselines[a.id]
         val maxUid = items.maxOfOrNull { it.uid } ?: 0L
         val fresh = if (bl == null || bl.uidValidity != uv) emptyList() else items.filter { it.uid > bl.maxUid && !it.seen }
-        baselines[a.id] = Baseline(uv, maxOf(if (bl?.uidValidity == uv) bl.maxUid else 0L, maxUid))
-        // Snippets for the newest messages (text parts only; attachments are not downloaded).
-        val need = items.take(25).filter { it.snippet == null }.map { it.uid }.toSet()
-        if (need.isNotEmpty()) {
-            val snips = HashMap<Long, String>()
-            for (uid in need) {
-                val m = runCatching { f.getMessageByUID(uid) }.getOrNull() ?: continue
-                snips[uid] = runCatching { Imap.snippetOf(m) }.getOrDefault("")
+        val newBaseline = Baseline(uv, maxOf(if (bl?.uidValidity == uv) bl.maxUid else 0L, maxUid))
+        baselines[a.id] = newBaseline
+        // Snippets come from the phone's cached bodies. Only brand-new mail is downloaded here (a few at most, so the
+        // notification has a preview and push is never held up); the rest is filled in by the background prefetch.
+        val freshKeys = fresh.map { it.key }.toSet()
+        var budget = 5
+        items = items.mapIndexed { i, it ->
+            if (it.snippet != null || i >= 25) it else {
+                val body = bodies.get(a.id, it.key) ?: if (it.key in freshKeys && budget > 0) {
+                    budget--
+                    runCatching { f.getMessageByUID(it.uid)?.let { m -> Imap.body(m) } }.getOrNull()?.also { b -> bodies.put(a.id, it.key, b) }
+                } else null
+                if (body != null) it.copy(snippet = TextUtil.snippet(body.plain)) else it
             }
-            items = items.map { if (it.uid in snips) it.copy(snippet = snips[it.uid]) else it }
         }
-        inboxes.update { it + (a.id to items) }
-        persist()
+        val changed = items != before
+        if (changed) inboxes.update { m -> if (alive(a)) m + (a.id to items) else m }
+        // The baseline is what stops old mail being notified twice, so it is saved at once; the lists can wait a moment.
+        if (bl != newBaseline) persistNow() else if (changed) persist()
         val byKey = items.associateBy { it.key }
         if (notify) Notifier.newMail(a, fresh.mapNotNull { byKey[it.key] })
         Notifier.dropStale(a.id, items)
@@ -190,7 +237,7 @@ object Mail {
     private fun refreshAccount(a: Account, notify: Boolean) {
         withFolder(a, "INBOX", Folder.READ_ONLY) { s, f ->
             syncOpenInbox(a, f, notify)
-            if (folders.value[a.id].isNullOrEmpty()) folders.update { it + (a.id to Imap.folders(s)) }
+            if (folders.value[a.id].isNullOrEmpty()) setFolders(a, Imap.folders(s))
         }
     }
 
@@ -202,11 +249,11 @@ object Mail {
                 async {
                     runCatching {
                         refreshAccount(a, notify)
-                        runCatching { val s = withStore(a) { Imap.folders(it) }; folders.update { it + (a.id to s) } }
+                        runCatching { setFolders(a, withStore(a) { Imap.folders(it) }) }
                     }.exceptionOrNull()?.let { "${a.email}: ${Imap.friendly(it)}" }
                 }
             }.awaitAll().filterNotNull()
-            persist()
+            persistNow()
             syncSpamQuietly(force = true)
             errors.firstOrNull()?.let { messages.tryEmit(it) }
         } finally {
@@ -242,7 +289,7 @@ object Mail {
      * after inbox syncs (push wake-ups, refreshes) and on a 10-minute timer while the app's process is alive.
      */
     fun syncSpamQuietly(force: Boolean = false) {
-        if (accounts.value.isEmpty()) return
+        if (accounts.value.isEmpty() || !uiVisible) return
         if (!force && System.currentTimeMillis() - lastSpamSync < 5 * 60_000L) return
         lastSpamSync = System.currentTimeMillis()
         scope.launch { runCatching { loadUnifiedSpam(FolderRef.unifiedSpam, quiet = true) } }
@@ -322,22 +369,47 @@ object Mail {
      * then up to the size chosen in Settings, one message at a time over its own connection so push is never held up.
      */
     fun prefetchBodies(a: Account) {
-        if (!prefetching.add(a.id)) return
+        if (!prefetching.add(a.id)) { prefetchAgain.add(a.id); return } // newer mail arrived meanwhile: go round again
         scope.launch {
             try {
                 val limit = prefs.cacheSize.value
-                val want = inboxes.value[a.id].orEmpty().sortedByDescending { it.date }.take(limit).filter { !bodies.has(a.id, it.key) }
-                if (want.isNotEmpty()) withFolder(a, "INBOX", Folder.READ_ONLY) { _, f ->
-                    for (m in want) {
-                        if (account(a.id) == null || prefs.cacheSize.value < limit) break
-                        val msg = runCatching { f.getMessageByUID(m.uid) }.getOrNull() ?: continue
-                        runCatching { Imap.body(msg) }.getOrNull()?.let { bodies.put(a.id, m.key, it) }
-                    }
+                val items = inboxes.value[a.id].orEmpty().sortedByDescending { it.date }
+                // The chosen number of newest messages, plus any of the newest 25 still lacking a list preview.
+                val want = (items.take(limit) + items.take(25).filter { it.snippet == null }).distinctBy { it.key }.filter { !bodies.has(a.id, it.key) }
+                for (m in items.take(25)) if (m.snippet == null) bodies.get(a.id, m.key)?.let { setSnippet(m.key, TextUtil.snippet(it.plain)) }
+                if (want.isNotEmpty()) {
+                    // Its own connection, so the UI's (and its lock) is never held while this downloads.
+                    val s = Imap.connect(a, password(a))
+                    try {
+                        val f = s.getFolder("INBOX") as IMAPFolder
+                        f.open(Folder.READ_ONLY)
+                        try {
+                            var n = 0
+                            for (m in want) {
+                                if (!alive(a) || prefs.cacheSize.value < limit) break
+                                val msg = runCatching { f.getMessageByUID(m.uid) }.getOrNull() ?: continue
+                                val b = runCatching { Imap.body(msg) }.getOrNull() ?: continue
+                                bodies.put(a.id, m.key, b)
+                                setSnippet(m.key, TextUtil.snippet(b.plain))
+                                if (++n % 10 == 0) persist()
+                            }
+                        } finally { runCatching { if (f.isOpen) f.close(false) } }
+                    } finally { runCatching { s.close() } }
+                    persist()
                 }
                 bodies.trim(maxOf(300, limit * accounts.value.size.coerceAtLeast(1) * 2))
             } catch (_: Exception) {
-            } finally { prefetching.remove(a.id) }
+            } finally {
+                prefetching.remove(a.id)
+                if (prefetchAgain.remove(a.id)) prefetchBodies(a)
+            }
         }
+    }
+
+    private val prefetchAgain = java.util.concurrent.ConcurrentHashMap.newKeySet<String>()
+
+    private fun setSnippet(key: String, snippet: String) {
+        inboxes.update { m -> m.mapValues { (_, l) -> l.map { if (it.key == key && it.snippet == null) it.copy(snippet = snippet) else it } } }
     }
 
     fun clearBodyCache() { bodies.clear() }
@@ -373,7 +445,13 @@ object Mail {
             true
         } catch (e: Exception) {
             messages.tryEmit(Imap.friendly(e))
+            // Put back whatever the optimistic update removed: the inbox, and the folder list (and Spam) it was shown in.
             runCatching { refreshAccount(a, notify = true) }
+            if (!item.folder.equals("INBOX", true)) {
+                runCatching { loadFolder(FolderRef(a.id, item.folder, item.folder)) }
+                if (folders.value[a.id]?.firstOrNull { it.fullName == item.folder }?.kind == FolderKind.Spam)
+                    runCatching { loadUnifiedSpam(FolderRef.unifiedSpam, quiet = true) }
+            }
             false
         }
     }
@@ -399,7 +477,7 @@ object Mail {
         val trash = folderOf(a, s, FolderKind.Trash)
         if (trash == null || trash.fullName == f.fullName) {
             m.setFlag(Flags.Flag.DELETED, true)
-            runCatching { f.expunge(arrayOf(m)) }.onFailure { f.expunge() }
+            Imap.expunge(f, arrayOf(m))
         } else Imap.move(f, arrayOf(m), s.getFolder(trash.fullName))
     }
 
@@ -412,10 +490,10 @@ object Mail {
     }
 
     /** Sends with SMTP, then saves a copy in Sent (Gmail does that itself). Returns an error sentence or null. */
-    suspend fun send(a: Account, to: String, cc: String, subject: String, text: String, inReplyTo: String?): String? = withContext(Dispatchers.IO) {
+    suspend fun send(a: Account, to: String, cc: String, subject: String, text: String, inReplyTo: String?, references: String? = null): String? = withContext(Dispatchers.IO) {
         try {
             val pw = password(a)
-            val msg = Imap.buildMessage(a, to, cc, subject, text, inReplyTo)
+            val msg = Imap.buildMessage(a, to, cc, subject, text, inReplyTo, references)
             Imap.send(a, pw, msg)
             if (!a.isGmail) runCatching {
                 withStore(a) { s ->

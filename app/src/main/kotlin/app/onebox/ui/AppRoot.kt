@@ -31,6 +31,7 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import app.onebox.data.FolderRef
 import app.onebox.data.MailItem
+import app.onebox.data.Reply
 import app.onebox.mail.Mail
 import dev.chrisbanes.haze.HazeState
 import kotlinx.coroutines.launch
@@ -38,13 +39,13 @@ import kotlinx.coroutines.launch
 /** Something the activity was asked to open (a notification tap, a mailto: link). */
 sealed interface Launch {
     data class Open(val key: String) : Launch
-    data class Compose(val to: String, val subject: String, val body: String) : Launch
+    data class Compose(val to: String, val cc: String = "", val subject: String, val body: String) : Launch
 }
 
 /** A draft for the compose screen. */
 data class Draft(
     val accountId: String? = null, val to: String = "", val cc: String = "", val subject: String = "",
-    val body: String = "", val inReplyTo: String? = null,
+    val body: String = "", val inReplyTo: String? = null, val references: String? = null,
 )
 
 sealed interface Screen {
@@ -75,7 +76,7 @@ fun AppRoot(launch: Launch?, onLaunched: () -> Unit) {
     LaunchedEffect(launch) {
         when (launch) {
             is Launch.Open -> { nav.stack.clear(); nav.push(Screen.Message(launch.key)) }
-            is Launch.Compose -> nav.push(Screen.Compose(Draft(to = launch.to, subject = launch.subject, body = launch.body)))
+            is Launch.Compose -> nav.push(Screen.Compose(Draft(to = launch.to, cc = launch.cc, subject = launch.subject, body = launch.body)))
             null -> {}
         }
         if (launch != null) onLaunched()
@@ -95,6 +96,8 @@ fun AppRoot(launch: Launch?, onLaunched: () -> Unit) {
     BackHandler(enabled = !drawer.isOpen && nav.stack.isNotEmpty()) { nav.pop() }
     BackHandler(enabled = !drawer.isOpen && nav.stack.isEmpty() && nav.folder != null) { nav.folder = null }
 
+    fun myAddresses(item: MailItem) = Mail.account(item.accountId)?.let { listOf(it.email, it.username) }.orEmpty()
+
     fun reply(item: MailItem, body: String, all: Boolean, forward: Boolean) {
         val quoted = "\n\nOn ${app.onebox.data.TextUtil.fullDate(item.date)}, ${item.fromName} <${item.fromAddr}> wrote:\n" + app.onebox.data.TextUtil.quote(body)
         nav.push(
@@ -103,9 +106,10 @@ fun AppRoot(launch: Launch?, onLaunched: () -> Unit) {
                     accountId = item.accountId, subject = app.onebox.data.TextUtil.forwardSubject(item.subject),
                     body = "\n\n---------- Forwarded message ----------\nFrom: ${item.fromName} <${item.fromAddr}>\nDate: ${app.onebox.data.TextUtil.fullDate(item.date)}\nSubject: ${item.subject}\nTo: ${item.to}\n\n$body",
                 ) else Draft(
-                    accountId = item.accountId, to = item.fromAddr,
-                    cc = if (all) item.to.takeIf { it.contains('@') }.orEmpty() else "",
+                    accountId = item.accountId, to = Reply.recipient(item),
+                    cc = if (all) Reply.allCc(item, myAddresses(item)).joinToString(", ") else "",
                     subject = app.onebox.data.TextUtil.replySubject(item.subject), body = quoted, inReplyTo = item.messageId,
+                    references = Reply.references(Mail.bodies.get(item.accountId, item.key)?.references, item.messageId),
                 ),
             ),
         )

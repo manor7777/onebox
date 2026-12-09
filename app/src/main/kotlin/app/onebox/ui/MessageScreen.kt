@@ -46,6 +46,7 @@ import androidx.compose.ui.viewinterop.AndroidView
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import app.onebox.data.FolderKind
 import app.onebox.data.MailItem
+import app.onebox.data.Reply
 import app.onebox.data.TextUtil
 import app.onebox.mail.Body
 import app.onebox.mail.Imap
@@ -156,7 +157,7 @@ fun MessageScreen(
                         Spacer(Modifier.height(20.dp))
                         Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                             GlassPillButton(hz, Icons.AutoMirrored.Outlined.Reply, "Reply") { onReply(m, l.body.plain, false) }
-                            if (m.to.contains(',')) GlassPillButton(hz, Icons.AutoMirrored.Outlined.ReplyAll, "All") { onReply(m, l.body.plain, true) }
+                            if (Reply.allCc(m, listOfNotNull(account?.email, account?.username)).isNotEmpty()) GlassPillButton(hz, Icons.AutoMirrored.Outlined.ReplyAll, "All") { onReply(m, l.body.plain, true) }
                             GlassPillButton(hz, Icons.AutoMirrored.Outlined.Forward, "Forward") { onForward(m, l.body.plain) }
                         }
                     }
@@ -204,15 +205,20 @@ private fun MessageBody(hz: HazeState, body: Body, fromAddr: String) {
             ) { original = !original }
         }
     }
-    val doc = remember(body, dark) {
+    val doc = remember(body, dark, images) {
         val css = "<meta name=\"viewport\" content=\"width=device-width, initial-scale=1\"><style>" +
             "body{margin:0;padding:14px;font-family:sans-serif;font-size:15px;line-height:1.45;color:#202124;background:#fff;word-wrap:break-word;overflow-wrap:anywhere}" +
             "img{max-width:100%!important;height:auto!important}table{max-width:100%!important}pre{white-space:pre-wrap}a{color:#1a73e8}</style>"
-        css + (html?.let { if (dark) TextUtil.stripColorScheme(it) else it } ?: TextUtil.plainToHtml(body.text.orEmpty()))
+        // A content policy as the very first thing in the page: nothing from the mail can fetch styles, fonts, frames or
+        // scripts from the web, and images only once you allowed them. (Blocking images alone leaves those open to trackers.)
+        val csp = "<meta http-equiv=\"Content-Security-Policy\" content=\"default-src 'none'; style-src 'unsafe-inline'; font-src data:; img-src data: cid:" +
+            (if (images) " https: http:" else "") + "\"><meta name=\"referrer\" content=\"no-referrer\">"
+        csp + css + (html?.let { if (dark) TextUtil.stripColorScheme(it) else it } ?: TextUtil.plainToHtml(body.text.orEmpty()))
     }
     val cardColor = if (dark) Color(0xFF121212) else Color.White
-    // Recreated when switching, because the WebView takes its light/dark theme from the context it is made with.
-    key(dark) {
+    // Recreated when switching, because the WebView takes its light/dark theme from the context it is made with, and
+    // showing images means loading the page again under the looser policy.
+    key(dark, images) {
         AndroidView(
             modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(22.dp)).background(cardColor),
             factory = { base ->
@@ -222,20 +228,22 @@ private fun MessageBody(hz: HazeState, body: Body, fromAddr: String) {
                     settings.allowFileAccess = false
                     settings.allowContentAccess = false
                     settings.blockNetworkImage = !images
+                    settings.blockNetworkLoads = !images
                     applyDarkMode(settings, dark)
                     setBackgroundColor(cardColor.toArgb())
                     isVerticalScrollBarEnabled = false
                     webViewClient = object : WebViewClient() {
                         override fun shouldOverrideUrlLoading(view: WebView, request: WebResourceRequest): Boolean {
-                            runCatching { base.startActivity(Intent(Intent.ACTION_VIEW, request.url).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) }
+                            // Only a tap on a web or mail link opens anything: a page can't launch other apps or redirect by itself.
+                            val scheme = request.url.scheme?.lowercase()
+                            if (request.hasGesture() && (scheme == "http" || scheme == "https" || scheme == "mailto"))
+                                runCatching { base.startActivity(Intent(Intent.ACTION_VIEW, request.url).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) }
                             return true
                         }
                     }
                     loadDataWithBaseURL(null, doc, "text/html", "utf-8", null)
                 }
             },
-            // Unblocking fetches the images already in the page.
-            update = { wv -> if (wv.settings.blockNetworkImage == images) wv.settings.blockNetworkImage = !images },
         )
     }
 }

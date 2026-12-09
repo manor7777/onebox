@@ -65,14 +65,17 @@ class IdleConnection(val account: Account, private val online: () -> Boolean) {
                 val s = Imap.connect(account, Mail.password(account), idle = true)
                 store = s
                 if (!running) break
+                // A kick that arrived while connecting found no store to close: honour it now.
+                if (kicked) continue
                 val inbox = s.getFolder("INBOX") as IMAPFolder
                 inbox.open(Folder.READ_ONLY)
                 Mail.syncOpenInbox(account, inbox, notify = true)
+                if (kicked) continue
                 backoff = 5_000L
                 if (s.hasCapability("IDLE")) {
                     Mail.setStatus(account.id, PushStatus.Live)
                     keepAlive = Thread({ keepAlive(inbox) }, "keepalive-${account.id}").apply { isDaemon = true; start() }
-                    while (running && inbox.isOpen) {
+                    while (running && inbox.isOpen && !kicked) {
                         inbox.idle(true) // returns after the server reports something, or after the keep-alive NOOP
                         if (!running) break
                         Mail.syncOpenInbox(account, inbox, notify = true)

@@ -4,6 +4,8 @@ import app.onebox.mail.Body
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.Json
 import java.io.File
+import java.nio.file.Files
+import java.nio.file.StandardCopyOption
 import java.security.MessageDigest
 
 /**
@@ -11,10 +13,14 @@ import java.security.MessageDigest
  * named after its account and a hash of its key, in the app's private storage. Plain JVM code (testable off-device).
  */
 class BodyCache(private val dir: File) {
-    @Serializable private class Stored(val html: String? = null, val text: String? = null, val attachments: List<String> = emptyList())
+    @Serializable private class Stored(val html: String? = null, val text: String? = null, val attachments: List<String> = emptyList(), val references: String = "")
 
     private val json = Json { ignoreUnknownKeys = true }
-    init { dir.mkdirs() }
+    init {
+        dir.mkdirs()
+        // Leftovers of writes that were interrupted.
+        dir.listFiles { f -> f.name.endsWith(".tmp") }?.forEach { it.delete() }
+    }
 
     private fun file(accountId: String, key: String): File {
         val h = MessageDigest.getInstance("SHA-1").digest(key.toByteArray()).joinToString("") { "%02x".format(it) }
@@ -30,15 +36,18 @@ class BodyCache(private val dir: File) {
         if (!f.isFile) return null
         val s = json.decodeFromString(Stored.serializer(), f.readText())
         f.setLastModified(System.currentTimeMillis()) // recently used stays longest
-        Body(s.html, s.text, s.attachments)
+        Body(s.html, s.text, s.attachments, s.references)
     }.getOrNull()
 
     fun put(accountId: String, key: String, b: Body) {
         runCatching {
             val f = file(accountId, key)
-            val tmp = File(f.parentFile, f.name + ".tmp")
-            tmp.writeText(json.encodeToString(Stored.serializer(), Stored(b.html, b.text, b.attachments)))
-            if (!tmp.renameTo(f)) { f.delete(); tmp.renameTo(f) }
+            // A name of its own, so two writers of the same message (opening it, background prefetch) never share a file.
+            val tmp = File(f.parentFile, f.name + "." + System.nanoTime() + ".tmp")
+            try {
+                tmp.writeText(json.encodeToString(Stored.serializer(), Stored(b.html, b.text, b.attachments, b.references)))
+                Files.move(tmp.toPath(), f.toPath(), StandardCopyOption.REPLACE_EXISTING, StandardCopyOption.ATOMIC_MOVE)
+            } finally { tmp.delete() }
         }
     }
 
@@ -56,5 +65,5 @@ class BodyCache(private val dir: File) {
     }
 
     fun count() = dir.listFiles { f -> f.name.endsWith(".json") }?.size ?: 0
-    fun bytes() = dir.listFiles()?.sumOf { it.length() } ?: 0L
+    fun bytes() = dir.listFiles { f -> f.name.endsWith(".json") }?.sumOf { it.length() } ?: 0L
 }

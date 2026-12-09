@@ -7,6 +7,7 @@ import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.compose.runtime.getValue
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import app.onebox.data.Mailto
 import app.onebox.mail.Mail
 import app.onebox.push.Notifier
 import app.onebox.push.Push
@@ -52,6 +53,16 @@ class MainActivity : ComponentActivity() {
         handle(intent)
     }
 
+    override fun onStart() {
+        super.onStart()
+        Mail.setVisible(true)
+    }
+
+    override fun onStop() {
+        Mail.setVisible(false)
+        super.onStop()
+    }
+
     override fun onResume() {
         super.onResume()
         // In the foreground Android always lets us (re)start the push service.
@@ -60,14 +71,15 @@ class MainActivity : ComponentActivity() {
 
     private fun handle(i: Intent?) {
         if (i == null) return
-        i.getStringExtra(Notifier.EXTRA_KEY)?.let { launch.value = Launch.Open(it); return }
+        // Only our own notifications carry the token; another app can't make this exported activity open a message.
+        if (i.getStringExtra(Notifier.EXTRA_TOKEN) == Mail.prefs.launchToken) {
+            i.getStringExtra(Notifier.EXTRA_KEY)?.let { launch.value = Launch.Open(it); return }
+        }
         if (i.action == Intent.ACTION_SENDTO || i.action == Intent.ACTION_VIEW) {
             val uri = i.data ?: return
             if (uri.scheme != "mailto") return
-            val to = uri.schemeSpecificPart.substringBefore('?')
-            val q = uri.schemeSpecificPart.substringAfter('?', "")
-            val params = q.split('&').mapNotNull { p -> p.split('=', limit = 2).takeIf { it.size == 2 }?.let { it[0].lowercase() to android.net.Uri.decode(it[1]) } }.toMap()
-            launch.value = Launch.Compose(to = android.net.Uri.decode(to), subject = params["subject"].orEmpty(), body = params["body"].orEmpty())
+            val d = Mailto.parse(uri.encodedSchemeSpecificPart.orEmpty())
+            launch.value = Launch.Compose(to = d.to, cc = d.cc, subject = d.subject, body = d.body)
         }
     }
 }

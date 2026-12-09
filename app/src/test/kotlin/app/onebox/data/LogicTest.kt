@@ -105,4 +105,50 @@ class LogicTest {
         c.clear(); assertEquals(0, c.count())
         dir.deleteRecursively()
     }
+
+    private fun item(from: String = "ann@x.org", to: String = "", cc: String = "", replyTo: String = "") =
+        MailItem("a", "INBOX", 1, "Ann", from, to = "names only", subject = "s", date = 0, seen = false, toAddrs = to, ccAddrs = cc, replyTo = replyTo)
+
+    @Test fun replyGoesToReplyToElseSender() {
+        assertEquals("ann@x.org", Reply.recipient(item()))
+        assertEquals("list@x.org", Reply.recipient(item(replyTo = "list@x.org")))
+    }
+
+    @Test fun replyAllDropsYouTheSenderAndDuplicates() {
+        val m = item(to = "me@y.org,bob@z.org", cc = "Bob@z.org,ann@x.org,cy@z.org")
+        assertEquals(listOf("bob@z.org", "cy@z.org"), Reply.allCc(m, listOf("ME@y.org")))
+        assertTrue(Reply.allCc(item(to = "me@y.org"), listOf("me@y.org")).isEmpty())
+        // With a Reply-To the sender is an ordinary other recipient.
+        assertEquals(listOf("ann@x.org"), Reply.allCc(item(to = "me@y.org,ann@x.org", replyTo = "list@x.org"), listOf("me@y.org")))
+    }
+
+    @Test fun referencesKeepThreadRootAndNewestIds() {
+        assertEquals("<a> <b>", Reply.references("<a>", "<b>"))
+        assertEquals("<b>", Reply.references(null, "<b>"))
+        assertNull(Reply.references("", null))
+        val many = (1..15).joinToString(" ") { "<$it>" }
+        assertEquals("<1> <8> <9> <10> <11> <12> <13> <14> <15> <new>", Reply.references(many, "<new>"))
+    }
+
+    @Test fun invalidAddressesAreFound() {
+        assertTrue(Reply.invalidAddresses("a@b.co, Ann <c@d.org>").isEmpty())
+        assertEquals(listOf("nope", "x@y"), Reply.invalidAddresses("a@b.co, nope, x@y"))
+    }
+
+    @Test fun mailtoLinksAreDecodedOnce() {
+        val d = Mailto.parse("a%40b.org?cc=c@d.org&subject=Tom%20%26%20Jerry%3F&body=100%25%0Asecond+line")
+        assertEquals("a@b.org", d.to)
+        assertEquals("c@d.org", d.cc)
+        assertEquals("Tom & Jerry?", d.subject)
+        assertEquals("100%\nsecond+line", d.body)
+        assertEquals("a@b.org,c@d.org", Mailto.parse("a@b.org?to=c@d.org").to)
+        assertEquals("", Mailto.parse("").to)
+    }
+
+    @Test fun updateCheckerOnlyTrustsThisReposReleases() {
+        fun json(url: String) = """{"tag_name":"v0.1.9","html_url":"https://github.com/${app.onebox.update.UpdateChecker.REPO}/releases/tag/v0.1.9","assets":[{"name":"o.apk","browser_download_url":"$url"}]}"""
+        val ok = app.onebox.update.UpdateChecker.parse(json("https://github.com/${app.onebox.update.UpdateChecker.REPO}/releases/download/v0.1.9/o.apk"))
+        assertEquals(9L, ok?.versionCode)
+        assertNull(app.onebox.update.UpdateChecker.parse(json("https://evil.example/o.apk")))
+    }
 }

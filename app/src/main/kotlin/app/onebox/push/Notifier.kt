@@ -14,6 +14,7 @@ import app.onebox.MainActivity
 import app.onebox.R
 import app.onebox.data.Account
 import app.onebox.data.MailItem
+import app.onebox.data.Reply
 import app.onebox.data.TextUtil
 import app.onebox.mail.Mail
 import kotlinx.coroutines.launch
@@ -29,6 +30,11 @@ object Notifier {
     private const val SUMMARY_TAG = "summary"
     private const val GROUP = "onebox.mail"
     const val EXTRA_KEY = "open_key"
+    /** Proves an intent came from one of our own notifications (MainActivity is exported, for mailto: links). */
+    const val EXTRA_TOKEN = "open_token"
+
+    /** Makes each message's intents distinct, so two messages can never share (and overwrite) one PendingIntent. */
+    private fun forKey(key: String) = android.net.Uri.Builder().scheme("onebox").authority("message").appendQueryParameter("k", key).build()
     const val KEY_REPLY = "reply_text"
 
     fun manager(ctx: Context): NotificationManager = ctx.getSystemService(NotificationManager::class.java)
@@ -65,7 +71,8 @@ object Notifier {
         for (m in items.sortedBy { it.date }) {
             val open = PendingIntent.getActivity(
                 ctx, m.key.hashCode(),
-                Intent(ctx, MainActivity::class.java).putExtra(EXTRA_KEY, m.key).addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP),
+                Intent(ctx, MainActivity::class.java).setData(forKey(m.key)).putExtra(EXTRA_KEY, m.key).putExtra(EXTRA_TOKEN, Mail.prefs.launchToken)
+                    .addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP),
                 PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
             )
             val preview = m.snippet?.takeIf { it.isNotBlank() }
@@ -164,7 +171,7 @@ object Notifier {
 
     private fun replyIntent(ctx: Context, key: String) = PendingIntent.getBroadcast(
         ctx, ("reply" + key).hashCode(),
-        Intent(ctx, NotificationActions::class.java).setAction(NotificationActions.REPLY).putExtra(EXTRA_KEY, key),
+        Intent(ctx, NotificationActions::class.java).setAction(NotificationActions.REPLY).setData(forKey(key)).putExtra(EXTRA_KEY, key),
         // Mutable so Android can add the typed reply to it (explicit intent, so this is safe).
         PendingIntent.FLAG_MUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
     )
@@ -180,14 +187,15 @@ object Notifier {
             .setStyle(NotificationCompat.BigTextStyle().bigText(message))
             .setAutoCancel(true)
             .setContentIntent(PendingIntent.getActivity(ctx, item.key.hashCode(),
-                Intent(ctx, MainActivity::class.java).putExtra(EXTRA_KEY, item.key), PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT))
+                Intent(ctx, MainActivity::class.java).setData(forKey(item.key)).putExtra(EXTRA_KEY, item.key).putExtra(EXTRA_TOKEN, Mail.prefs.launchToken),
+                PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT))
             .build()
         manager(ctx).notify("replyfail" + item.key, MAIL_ID + 1, n)
     }
 
     private fun action(ctx: Context, what: String, key: String) = PendingIntent.getBroadcast(
         ctx, (what + key).hashCode(),
-        Intent(ctx, NotificationActions::class.java).setAction(what).putExtra(EXTRA_KEY, key),
+        Intent(ctx, NotificationActions::class.java).setAction(what).setData(forKey(key)).putExtra(EXTRA_KEY, key),
         PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
     )
 
@@ -223,10 +231,19 @@ class NotificationActions : BroadcastReceiver() {
     override fun onReceive(context: Context, intent: Intent) {
         Mail.init(context)
         val key = intent.getStringExtra(Notifier.EXTRA_KEY) ?: return
-        val replyText = if (intent.action == REPLY)
-            androidx.core.app.RemoteInput.getResultsFromIntent(intent)?.getCharSequence(Notifier.KEY_REPLY)?.toString()?.trim()
-        else null
-        if (intent.action != REPLY) Notifier.cancel(key)
+        if (intent.action == REPLY) {
+            val text = androidx.core.app.RemoteInput.getResultsFromIntent(intent)?.getCharSequence(Notifier.KEY_REPLY)?.toString()?.trim()
+            if (text.isNullOrEmpty()) { Notifier.cancel(key); return }
+            // Sending can take a while (look the message up, SMTP, save to Sent), longer than a broadcast may run: hand it to WorkManager.
+            val req = androidx.work.OneTimeWorkRequestBuilder<ReplyWorker>()
+                .setInputData(androidx.work.workDataOf("key" to key, "text" to text))
+                .setConstraints(androidx.work.Constraints.Builder().setRequiredNetworkType(androidx.work.NetworkType.CONNECTED).build())
+                .setExpedited(androidx.work.OutOfQuotaPolicy.RUN_AS_NON_EXPEDITED_WORK_REQUEST)
+                .build()
+            androidx.work.WorkManager.getInstance(context).enqueue(req)
+            return
+        }
+        Notifier.cancel(key)
         val pending = goAsync()
         Mail.scope.launch {
             try {
@@ -234,19 +251,8 @@ class NotificationActions : BroadcastReceiver() {
                 when (intent.action) {
                     ARCHIVE -> Mail.archive(item)
                     READ -> Mail.setSeen(item, true)
-                    REPLY -> {
-                        if (replyText.isNullOrEmpty()) return@launch
-                        val a = Mail.account(item.accountId) ?: return@launch
-                        // Quote the original like a normal reply (reading it also marks it read).
-                        val original = runCatching { Mail.open(item).plain }.getOrDefault(item.snippet.orEmpty())
-                        val text = replyText + "\n\nOn ${TextUtil.fullDate(item.date)}, ${item.fromName} <${item.fromAddr}> wrote:\n" + TextUtil.quote(original)
-                        val err = Mail.send(a, item.fromAddr, "", TextUtil.replySubject(item.subject), text, item.messageId)
-                        if (err != null) Notifier.replyFailed(item, err) else Mail.setSeen(item, true)
-                    }
                 }
             } finally {
-                // A reply's notification shows a spinner until it is updated or removed.
-                if (intent.action == REPLY) Notifier.cancel(key)
                 pending.finish()
             }
         }
@@ -256,5 +262,28 @@ class NotificationActions : BroadcastReceiver() {
         const val ARCHIVE = "app.onebox.ARCHIVE"
         const val READ = "app.onebox.READ"
         const val REPLY = "app.onebox.REPLY"
+    }
+}
+
+/** Sends a reply typed into a notification. Runs as (expedited) background work so it survives the broadcast that started it. */
+class ReplyWorker(ctx: Context, params: androidx.work.WorkerParameters) : androidx.work.CoroutineWorker(ctx, params) {
+    override suspend fun doWork(): Result {
+        Mail.init(applicationContext)
+        val key = inputData.getString("key") ?: return Result.failure()
+        val replyText = inputData.getString("text") ?: return Result.failure()
+        try {
+            val item = Mail.byKey(key) ?: return Result.failure()
+            val a = Mail.account(item.accountId) ?: return Result.failure()
+            // Quote the original like a normal reply (reading it also marks it read).
+            val body = runCatching { Mail.open(item) }.getOrNull()
+            val original = body?.plain ?: item.snippet.orEmpty()
+            val text = replyText + "\n\nOn ${TextUtil.fullDate(item.date)}, ${item.fromName} <${item.fromAddr}> wrote:\n" + TextUtil.quote(original)
+            val err = Mail.send(a, Reply.recipient(item), "", TextUtil.replySubject(item.subject), text, item.messageId, Reply.references(body?.references, item.messageId))
+            if (err != null) Notifier.replyFailed(item, err) else Mail.setSeen(item, true)
+        } finally {
+            // The reply notification shows a spinner until it is updated or removed.
+            Notifier.cancel(key)
+        }
+        return Result.success()
     }
 }

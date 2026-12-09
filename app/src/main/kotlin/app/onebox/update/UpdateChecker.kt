@@ -25,11 +25,14 @@ object UpdateChecker {
         val o = Json.parseToJsonElement(json).jsonObject
         val m = tag.matchEntire(o["tag_name"]!!.jsonPrimitive.content) ?: return null
         val apk = o["assets"]!!.jsonArray.map { it.jsonObject }.firstOrNull { it["name"]!!.jsonPrimitive.content.endsWith(".apk") } ?: return null
+        // Only ever offer a download hosted by this repository's GitHub releases.
+        val apkUrl = apk["browser_download_url"]!!.jsonPrimitive.content
+        if (!apkUrl.startsWith("https://github.com/$REPO/releases/")) return null
         Release(
             versionCode = m.groupValues[2].toLong(), versionName = m.groupValues[1],
             notes = (o["body"] as? JsonPrimitive)?.contentOrNull.orEmpty().trim(),
-            apkUrl = apk["browser_download_url"]!!.jsonPrimitive.content,
-            pageUrl = (o["html_url"] as? JsonPrimitive)?.contentOrNull ?: "https://github.com/$REPO/releases/latest",
+            apkUrl = apkUrl,
+            pageUrl = (o["html_url"] as? JsonPrimitive)?.contentOrNull?.takeIf { it.startsWith("https://github.com/$REPO/") } ?: "https://github.com/$REPO/releases/latest",
         )
     }.getOrNull()
 

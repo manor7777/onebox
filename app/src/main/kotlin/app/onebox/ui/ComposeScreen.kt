@@ -19,7 +19,7 @@ import androidx.compose.ui.text.input.KeyboardCapitalization
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
-import app.onebox.data.TextUtil
+import app.onebox.data.Reply
 import app.onebox.mail.Mail
 import dev.chrisbanes.haze.HazeState
 import dev.chrisbanes.haze.haze
@@ -43,11 +43,11 @@ fun ComposeScreen(draft: Draft, onClose: () -> Unit) {
 
     fun send() {
         val a = from ?: return
-        val bad = to.split(',').map { it.trim() }.filter { it.isNotEmpty() }.filterNot { TextUtil.looksLikeEmail(it.substringAfter('<').removeSuffix(">")) }
+        val bad = Reply.invalidAddresses(to) + Reply.invalidAddresses(if (showCc) cc else "")
         if (to.isBlank() || bad.isNotEmpty()) { error = if (to.isBlank()) "Add at least one recipient." else "Check this address: ${bad.first()}"; return }
         sending = true; error = null
         scope.launch {
-            val e = Mail.send(a, to, if (showCc) cc else "", subject, body, draft.inReplyTo)
+            val e = Mail.send(a, to, if (showCc) cc else "", subject, body, draft.inReplyTo, draft.references)
             sending = false
             if (e == null) {
                 android.widget.Toast.makeText(ctx, "Sent", android.widget.Toast.LENGTH_SHORT).show()
