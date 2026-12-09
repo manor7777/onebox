@@ -108,7 +108,7 @@ fun MessageScreen(
         ) { headerH ->
             Column(
                 Modifier.fillMaxSize().haze(hz).verticalScroll(rememberScrollState())
-                    .padding(top = headerH + 8.dp, start = 16.dp, end = 16.dp)
+                    .padding(top = headerH + ScrimFade + 6.dp, start = 16.dp, end = 16.dp)
                     .navigationBarsPadding().padding(bottom = 24.dp),
             ) {
                 if (m == null) {

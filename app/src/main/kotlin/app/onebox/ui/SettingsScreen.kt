@@ -76,7 +76,7 @@ fun SettingsScreen(onBack: () -> Unit, onAddAccount: () -> Unit) {
         ) { headerH ->
             Column(
                 Modifier.fillMaxSize().haze(hz).glassBackdrop().verticalScroll(rememberScrollState())
-                    .padding(top = headerH + 8.dp, start = 16.dp, end = 16.dp).navigationBarsPadding(),
+                    .padding(top = headerH + ScrimFade + 6.dp, start = 16.dp, end = 16.dp).navigationBarsPadding(),
                 verticalArrangement = Arrangement.spacedBy(14.dp),
             ) {
                 Section("Accounts") {
