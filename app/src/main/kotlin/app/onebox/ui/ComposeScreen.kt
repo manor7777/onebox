@@ -69,7 +69,7 @@ fun ComposeScreen(draft: Draft, onClose: () -> Unit) {
         ) { headerH ->
             Column(
                 Modifier.fillMaxSize().haze(hz).glassBackdrop().verticalScroll(rememberScrollState())
-                    .padding(top = headerH + 8.dp, start = 16.dp, end = 16.dp).imePadding().navigationBarsPadding(),
+                    .padding(top = headerH + ScrimFade + 6.dp, start = 16.dp, end = 16.dp).imePadding().navigationBarsPadding(),
                 verticalArrangement = Arrangement.spacedBy(10.dp),
             ) {
                 if (accounts.size > 1) {

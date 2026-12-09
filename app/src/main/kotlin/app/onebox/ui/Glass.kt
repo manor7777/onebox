@@ -88,7 +88,7 @@ fun Modifier.glass(
 }
 
 /** How far the blur band runs on past the header before it has faded out completely. */
-val ScrimFade = 24.dp
+val ScrimFade = 16.dp
 
 /**
  * A band of heavy frosted blur along the top or bottom edge, faded out towards the content, so stories scrolling under the

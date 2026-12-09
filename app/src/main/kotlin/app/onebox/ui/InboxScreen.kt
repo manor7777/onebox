@@ -106,7 +106,7 @@ fun InboxScreen(
                 LazyColumn(
                     Modifier.fillMaxSize(),
                     contentPadding = PaddingValues(
-                        start = if (grouped) 14.dp else 12.dp, end = if (grouped) 14.dp else 12.dp, top = headerH + ScrimFade,
+                        start = if (grouped) 14.dp else 12.dp, end = if (grouped) 14.dp else 12.dp, top = headerH + ScrimFade + 6.dp,
                         bottom = 112.dp + WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding(),
                     ),
                     verticalArrangement = Arrangement.spacedBy(if (grouped) 0.dp else density.gap),

@@ -117,7 +117,7 @@ fun AddAccountScreen(onDone: () -> Unit) {
         ) { headerH ->
             Column(
                 Modifier.fillMaxSize().haze(hz).glassBackdrop().verticalScroll(rememberScrollState())
-                    .padding(top = headerH + 8.dp, start = 16.dp, end = 16.dp).imePadding().navigationBarsPadding(),
+                    .padding(top = headerH + ScrimFade + 6.dp, start = 16.dp, end = 16.dp).imePadding().navigationBarsPadding(),
                 verticalArrangement = Arrangement.spacedBy(12.dp),
             ) {
                 Field(email, { email = it; error = null }, "Email address", KeyboardType.Email)
