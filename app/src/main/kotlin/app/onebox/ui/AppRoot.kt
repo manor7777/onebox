@@ -111,7 +111,9 @@ fun AppRoot(launch: Launch?, onLaunched: () -> Unit) {
         )
     }
 
-    Box(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background)) {
+    // The Surface sets the default text and icon colour for everything below (else Text without a colour is black).
+    androidx.compose.material3.Surface(Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background, contentColor = MaterialTheme.colorScheme.onBackground) {
+    Box(Modifier.fillMaxSize()) {
         ModalNavigationDrawer(
             drawerState = drawer,
             gesturesEnabled = nav.stack.isEmpty(),
@@ -154,5 +156,6 @@ fun AppRoot(launch: Launch?, onLaunched: () -> Unit) {
                 Screen.Settings -> SettingsScreen(onBack = { nav.pop() }, onAddAccount = { nav.push(Screen.AddAccount) })
             }
         }
+    }
     }
 }

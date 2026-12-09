@@ -64,7 +64,11 @@ import dev.chrisbanes.haze.hazeChild
 val LocalInsideHazeSource = androidx.compose.runtime.staticCompositionLocalOf { false }
 
 @Composable
-fun Modifier.glass(hz: HazeState, shape: Shape = CircleShape): Modifier {
+fun Modifier.glass(
+    hz: HazeState, shape: Shape = CircleShape,
+    /** The shape's corner radius, for the rim light. null = a pill (half the short side), right for buttons and chips. */
+    corner: androidx.compose.ui.unit.Dp? = null,
+): Modifier {
     val surface = MaterialTheme.colorScheme.surface
     val onSurface = MaterialTheme.colorScheme.onSurface
     val base = if (LocalInsideHazeSource.current) {
@@ -78,7 +82,7 @@ fun Modifier.glass(hz: HazeState, shape: Shape = CircleShape): Modifier {
     }
     return base
         .border(1.dp, onSurface.copy(alpha = 0.10f), shape)
-        .then(if (Build.VERSION.SDK_INT >= 33) Modifier.lensHighlight() else Modifier)
+        .then(if (Build.VERSION.SDK_INT >= 33) Modifier.lensHighlight(corner) else Modifier)
 }
 
 /** How far the blur band runs on past the header before it has faded out completely. */
@@ -115,8 +119,9 @@ fun EdgeScrim(hz: HazeState, atTop: Boolean, modifier: Modifier = Modifier, fade
 // AGSL (API 33+): rim light that brightens toward the edge plus a soft top sheen, like light bending through glass.
 private const val LENS_SRC = """
 uniform float2 size;
+uniform float radius;
 half4 main(float2 p) {
-    float r = min(size.x, size.y) * 0.5;
+    float r = min(radius, min(size.x, size.y) * 0.5);
     float2 q = abs(p - size * 0.5) - (size * 0.5 - float2(r));
     float d = length(max(q, float2(0.0))) + min(max(q.x, q.y), 0.0) - r;
     float rim = smoothstep(-7.0, 0.0, d);
@@ -127,11 +132,12 @@ half4 main(float2 p) {
 """
 
 @androidx.annotation.RequiresApi(33)
-private fun Modifier.lensHighlight(): Modifier = drawWithCache {
+private fun Modifier.lensHighlight(corner: androidx.compose.ui.unit.Dp?): Modifier = drawWithCache {
     // If the shader fails to compile on some GPU/driver, skip the highlight instead of crashing.
     val brush = runCatching {
         val shader = RuntimeShader(LENS_SRC)
         shader.setFloatUniform("size", size.width, size.height)
+        shader.setFloatUniform("radius", corner?.toPx() ?: (minOf(size.width, size.height) / 2f))
         ShaderBrush(shader)
     }.getOrNull()
     onDrawWithContent { drawContent(); brush?.let { drawRect(it) } }

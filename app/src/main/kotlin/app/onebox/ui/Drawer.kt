@@ -58,7 +58,7 @@ fun FolderDrawer(
     val unread = inbox.count { !it.seen }
     Column(
         Modifier.fillMaxHeight().widthIn(max = 320.dp).fillMaxWidth(0.84f)
-            .glass(hz, RoundedCornerShape(topEnd = 32.dp, bottomEnd = 32.dp))
+            .glass(hz, RoundedCornerShape(topEnd = 32.dp, bottomEnd = 32.dp), corner = 32.dp)
             .verticalScroll(rememberScrollState())
             .windowInsetsPadding(WindowInsets.systemBars)
             .padding(horizontal = 12.dp, vertical = 12.dp),
