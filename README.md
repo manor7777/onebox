@@ -12,7 +12,7 @@ A deliberately simple Android mail app. Add your accounts, and all their mail la
 - Read (remote images blocked until you tap *Show images*; in dark mode emails are darkened too, with *Original colours* to see one as sent), reply, reply all, forward, compose, archive, delete, star, mark unread. Pull to refresh.
 - Works with Gmail, iCloud, Yahoo, Fastmail, AOL and any IMAP/SMTP server.
 - Glass design in the style of Firsthand: Material You colours over a soft colour backdrop, frosted headers and buttons, glass panes for messages and settings, iOS-style switches. Light, dark and pure black themes.
-- Message list sizes (Settings → Message list): *Comfortable* (two-line preview), *Default*, *Compact* (no preview, small pictures) and *Minimal* (one line per message), with a live preview.
+- Message list style (Settings → Message list): *Grouped* (the default, like Apple Mail: a heading per day — Today, Yesterday, weekday — and each day's mail on one glass sheet with hairline dividers, a blue dot for unread, and the account as a small coloured dot and name) or *Cards* (a glass card per message with an account bar and tag). Sizes: *Comfortable* (two-line preview), *Default*, *Compact* (no preview, small pictures) and *Minimal* (one line per message), with a live preview.
 
 ## Signing in: app passwords
 

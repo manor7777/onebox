@@ -112,6 +112,10 @@ class Prefs(ctx: Context) {
     val density = MutableStateFlow(sp.getString("density", "default") ?: "default")
     fun setDensity(d: String) { density.value = d; sp.edit().putString("density", d).apply() }
 
+    /** "grouped" (one glass sheet per day with hairline dividers, like Apple Mail) or "cards" (a glass card per message). */
+    val listStyle = MutableStateFlow(sp.getString("list_style", "grouped") ?: "grouped")
+    fun setListStyle(v: String) { listStyle.value = v; sp.edit().putString("list_style", v).apply() }
+
     /** Accounts opened up in the menu (the rest show only their name, so folders don't fill the menu). */
     val expanded = MutableStateFlow(sp.getStringSet("expanded_accounts", emptySet())!!.toSet())
     fun toggleExpanded(accountId: String) {

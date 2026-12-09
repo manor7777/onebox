@@ -139,22 +139,29 @@ fun SettingsScreen(onBack: () -> Unit, onAddAccount: () -> Unit) {
 
                 Section("Message list") {
                     val densityId by Mail.prefs.density.collectAsStateWithLifecycle()
+                    val style by Mail.prefs.listStyle.collectAsStateWithLifecycle()
+                    Text("Style", fontWeight = FontWeight.SemiBold)
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        GlassChip(hz, style != "cards", "Grouped") { Mail.prefs.setListStyle("grouped") }
+                        GlassChip(hz, style == "cards", "Cards") { Mail.prefs.setListStyle("cards") }
+                    }
+                    Text("Size", fontWeight = FontWeight.SemiBold)
                     Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         RowDensity.entries.forEach { d -> GlassChip(hz, densityId == d.id, d.label) { Mail.prefs.setDensity(d.id) } }
                     }
-                    // A live preview of the chosen size, unread above read.
+                    // A live preview of the chosen style and size, unread above read.
                     val d = RowDensity.of(densityId)
                     val demo = accounts.firstOrNull()
                     val now = remember { System.currentTimeMillis() }
-                    Column(verticalArrangement = Arrangement.spacedBy(d.gap)) {
-                        MailRow(
-                            app.onebox.data.MailItem(demo?.id ?: "", "INBOX", 2L, "Alex Rivera", "alex@example.com", "", "Dinner on Friday?", now, seen = false, flagged = false, snippet = "Thought we could try the new place on the corner, around 7?"),
-                            demo, showAccount = accounts.size > 1, d = d,
-                        ) {}
-                        MailRow(
-                            app.onebox.data.MailItem(demo?.id ?: "", "INBOX", 1L, "Weekly digest", "news@example.com", "", "Your week in review", now - 86_400_000L, seen = true, flagged = false, snippet = "Five stories you might have missed this week."),
-                            demo, showAccount = accounts.size > 1, d = d,
-                        ) {}
+                    val samples = listOf(
+                        app.onebox.data.MailItem(demo?.id ?: "", "INBOX", 2L, "Alex Rivera", "alex@example.com", "", "Dinner on Friday?", now, seen = false, flagged = false, snippet = "Thought we could try the new place on the corner, around 7?"),
+                        app.onebox.data.MailItem(demo?.id ?: "", "INBOX", 1L, "Weekly digest", "news@example.com", "", "Your week in review", now - 3_600_000L, seen = true, flagged = false, snippet = "Five stories you might have missed this week."),
+                    )
+                    Column(verticalArrangement = Arrangement.spacedBy(if (style == "cards") d.gap else 0.dp)) {
+                        samples.forEachIndexed { i, m ->
+                            if (style == "cards") MailRow(m, demo, showAccount = accounts.size > 1, d = d) {}
+                            else ListRow(m, demo, accounts.size > 1, d, sheetShape(i == 0, i == samples.lastIndex, d.corner), divider = i > 0) {}
+                        }
                     }
                 }
 

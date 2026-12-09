@@ -22,6 +22,7 @@ import androidx.compose.material3.pulltorefresh.rememberPullToRefreshState
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.draw.drawWithContent
+import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.graphics.drawscope.clipRect
 import androidx.compose.ui.unit.coerceAtMost
 import kotlin.math.roundToInt
@@ -67,6 +68,8 @@ fun InboxScreen(
     val swipeRight by Mail.prefs.swipeRight.collectAsStateWithLifecycle()
     val densityId by Mail.prefs.density.collectAsStateWithLifecycle()
     val density = RowDensity.of(densityId)
+    val listStyle by Mail.prefs.listStyle.collectAsStateWithLifecycle()
+    val grouped = listStyle != "cards"
 
     LaunchedEffect(folder) { if (folder != null) Mail.loadFolder(folder) }
 
@@ -103,10 +106,10 @@ fun InboxScreen(
                 LazyColumn(
                     Modifier.fillMaxSize(),
                     contentPadding = PaddingValues(
-                        start = 12.dp, end = 12.dp, top = headerH + 4.dp,
+                        start = if (grouped) 14.dp else 12.dp, end = if (grouped) 14.dp else 12.dp, top = headerH + ScrimFade,
                         bottom = 112.dp + WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding(),
                     ),
-                    verticalArrangement = Arrangement.spacedBy(density.gap),
+                    verticalArrangement = Arrangement.spacedBy(if (grouped) 0.dp else density.gap),
                 ) {
                     when {
                         accounts.isEmpty() -> item { Welcome(hz, onAddAccount) }
@@ -117,9 +120,27 @@ fun InboxScreen(
                                 textAlign = androidx.compose.ui.text.style.TextAlign.Center,
                             )
                         }
+                        grouped -> {
+                            // Apple Mail-style: a heading per day, then that day's mail on one glass sheet.
+                            val inInbox = folder == null || folder.fullName.equals("INBOX", true)
+                            val showAccount = multi && (folder == null || folder.isUnifiedSpam)
+                            val sections = items.groupBy { TextUtil.dayLabel(it.date) }
+                            sections.entries.forEachIndexed { si, (label, list) ->
+                                item(key = "day:$label") { DayHeading(label, first = si == 0) }
+                                list.forEachIndexed { i, m ->
+                                    item(key = m.key) {
+                                        val shape = sheetShape(first = i == 0, last = i == list.lastIndex, density.corner)
+                                        SwipeActions(m, inInbox, swipeLeft, swipeRight, shape = shape, extend = 0.dp) {
+                                            ListRow(m, byId[m.accountId], showAccount, density, shape, divider = i > 0) { onOpen(m) }
+                                        }
+                                    }
+                                }
+                            }
+                        }
                         else -> items(items, key = { it.key }) { m ->
                             val acct = byId[m.accountId]
-                            SwipeActions(m, inInbox = folder == null || folder.fullName.equals("INBOX", true), left = swipeLeft, right = swipeRight, corner = density.corner) {
+                            val shape = RoundedCornerShape(density.corner)
+                            SwipeActions(m, inInbox = folder == null || folder.fullName.equals("INBOX", true), left = swipeLeft, right = swipeRight, shape = shape, extend = density.corner) {
                                 MailRow(m, acct, showAccount = multi && (folder == null || folder.isUnifiedSpam), d = density) { onOpen(m) }
                             }
                         }
@@ -141,7 +162,10 @@ fun InboxScreen(
  * grows, so you know letting go will act; drag back to cancel. Archive only applies in the inbox.
  */
 @Composable
-private fun SwipeActions(m: MailItem, inInbox: Boolean, left: String, right: String, corner: androidx.compose.ui.unit.Dp, content: @Composable () -> Unit) {
+private fun SwipeActions(
+    m: MailItem, inInbox: Boolean, left: String, right: String,
+    shape: androidx.compose.ui.graphics.Shape, extend: androidx.compose.ui.unit.Dp, content: @Composable () -> Unit,
+) {
     val scope = rememberCoroutineScope()
     val view = androidx.compose.ui.platform.LocalView.current
     fun effective(a: String) = if (a == "archive" && !inInbox) "none" else a
@@ -192,11 +216,11 @@ private fun SwipeActions(m: MailItem, inInbox: Boolean, left: String, right: Str
                 Modifier.matchParentSize()
                     // Only the strip the row has uncovered: the glass row is see-through, so colour under it would show.
                     .drawWithContent {
-                        val w = kotlin.math.abs(drag) + corner.toPx()
+                        val w = kotlin.math.abs(drag) + extend.toPx()
                         val left = if (goingRight) 0f else size.width - w
                         clipRect(left = left, right = left + w) { this@drawWithContent.drawContent() }
                     }
-                    .clip(RoundedCornerShape(corner)).background(bg).padding(horizontal = 24.dp),
+                    .clip(shape).background(bg).padding(horizontal = 24.dp),
                 horizontalArrangement = if (goingRight) Arrangement.Start else Arrangement.End, verticalAlignment = Alignment.CenterVertically,
             ) {
                 Icon(icon, null, Modifier.graphicsLayer { scaleX = scale; scaleY = scale }, tint = fg)
@@ -260,6 +284,93 @@ fun AccountTag(a: Account, modifier: Modifier = Modifier) {
             a.tag, Modifier.padding(start = 5.dp).widthIn(max = 96.dp), style = MaterialTheme.typography.labelSmall,
             fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis, color = MaterialTheme.colorScheme.onSurface,
         )
+    }
+}
+
+/** A day's heading above its sheet, in the small, quiet style of iOS section headers. */
+@Composable
+fun DayHeading(label: String, first: Boolean) {
+    Text(
+        label, Modifier.padding(start = 6.dp, top = if (first) 2.dp else 20.dp, bottom = 8.dp),
+        style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold, color = MaterialTheme.colorScheme.onSurfaceVariant,
+    )
+}
+
+/** One row's piece of a day's sheet: only the first row has top corners and only the last has bottom ones. */
+fun sheetShape(first: Boolean, last: Boolean, corner: androidx.compose.ui.unit.Dp) = RoundedCornerShape(
+    topStart = if (first) corner else 0.dp, topEnd = if (first) corner else 0.dp,
+    bottomStart = if (last) corner else 0.dp, bottomEnd = if (last) corner else 0.dp,
+)
+
+/**
+ * A message in the grouped list (the default): no card of its own, just a row on the day's glass sheet with a hairline
+ * between rows. Unread mail gets a blue dot in the left margin, a bold sender and an accent-coloured time; read mail is
+ * plain. With several accounts, the account shows as a small coloured dot and its name next to the time, nothing louder.
+ */
+@Composable
+fun ListRow(
+    m: MailItem, account: Account?, showAccount: Boolean, d: RowDensity,
+    shape: androidx.compose.ui.graphics.Shape, divider: Boolean, onClick: () -> Unit,
+) {
+    val unread = !m.seen
+    val cs = MaterialTheme.colorScheme
+    val dark = isDarkGlass()
+    val sheet = if (dark) Color.White.copy(alpha = 0.065f) else Color.White.copy(alpha = 0.72f)
+    val hair = cs.onSurface.copy(alpha = if (dark) 0.12f else 0.10f)
+    val main = cs.onSurface
+    val sub = cs.onSurfaceVariant
+    val density = androidx.compose.ui.platform.LocalDensity.current
+    // Hairlines start where the text does, as in iOS lists.
+    val textStart = 20.dp + (d.avatar?.let { it + 12.dp } ?: 0.dp)
+    val tagged = showAccount && account != null
+    Row(
+        Modifier.fillMaxWidth().clip(shape).background(sheet)
+            .drawBehind {
+                if (divider) drawLine(hair, androidx.compose.ui.geometry.Offset(with(density) { textStart.toPx() }, 0f), androidx.compose.ui.geometry.Offset(size.width, 0f), strokeWidth = 1f)
+            }
+            .tap(onClick).padding(end = 16.dp, top = d.pad, bottom = d.pad),
+        verticalAlignment = if (d.oneLine) Alignment.CenterVertically else Alignment.Top,
+    ) {
+        Box(Modifier.width(20.dp).then(if (d.oneLine) Modifier else Modifier.padding(top = 6.dp)), contentAlignment = Alignment.Center) {
+            if (unread) Box(Modifier.size(9.dp).clip(CircleShape).background(cs.primary))
+        }
+        d.avatar?.let { Box(Modifier.padding(end = 12.dp)) { Avatar(m.fromName, m.fromAddr, it) } }
+        Column(Modifier.weight(1f)) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text(
+                    m.fromName, if (d.oneLine) Modifier.widthIn(max = 130.dp) else Modifier.weight(1f),
+                    maxLines = 1, overflow = TextOverflow.Ellipsis, color = main,
+                    fontWeight = if (unread) FontWeight.Bold else FontWeight.Medium,
+                    style = if (d == RowDensity.Compact || d.oneLine) MaterialTheme.typography.bodyMedium else MaterialTheme.typography.titleSmall,
+                )
+                if (d.oneLine) Text(
+                    m.subject, Modifier.padding(start = 10.dp).weight(1f), maxLines = 1, overflow = TextOverflow.Ellipsis, color = sub,
+                    style = MaterialTheme.typography.bodyMedium,
+                )
+                if (m.flagged) Icon(Icons.Filled.Star, "Starred", Modifier.padding(start = 6.dp).size(14.dp), tint = Color(0xFFF4B400))
+                if (tagged) {
+                    Box(Modifier.padding(start = 8.dp).size(7.dp).clip(CircleShape).background(Color(account!!.color)))
+                    if (!d.oneLine) Text(
+                        account.tag, Modifier.padding(start = 4.dp).widthIn(max = 90.dp), style = MaterialTheme.typography.labelMedium,
+                        color = sub, maxLines = 1, overflow = TextOverflow.Ellipsis,
+                    )
+                }
+                Text(
+                    TextUtil.listDate(m.date), Modifier.padding(start = 8.dp), style = MaterialTheme.typography.labelMedium,
+                    color = if (unread) cs.primary else sub,
+                )
+            }
+            if (!d.oneLine) {
+                Text(
+                    m.subject, maxLines = 1, overflow = TextOverflow.Ellipsis, color = main,
+                    fontWeight = if (unread) FontWeight.SemiBold else FontWeight.Normal,
+                    style = if (d == RowDensity.Compact) MaterialTheme.typography.bodySmall else MaterialTheme.typography.bodyMedium,
+                )
+                if (d.snippetLines > 0 && !m.snippet.isNullOrBlank()) Text(
+                    m.snippet, maxLines = d.snippetLines, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.bodySmall, color = sub,
+                )
+            }
+        }
     }
 }
 
