@@ -34,6 +34,7 @@ android {
     buildTypes {
         release {
             isMinifyEnabled = false
+            // Debug key only for local builds; CI refuses to publish an APK that is not release-signed.
             signingConfig = signingConfigs.getByName(if (releaseKey != null) "release" else "debug")
         }
     }

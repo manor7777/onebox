@@ -45,10 +45,16 @@ jobs:
               echo "KEY_PASSWORD=${KEY_PW:-$STORE_PW}"
             } >> "$GITHUB_ENV"
           else
-            echo "::warning::No signing secrets set: this APK is debug-signed and can't update a release build."
+            # Never hand out a debug-signed APK: it can't update (or be updated by) a release build without uninstalling.
+            echo "SIGNED=false" >> "$GITHUB_ENV"
           fi
       - name: Assemble release APK
         run: ./gradlew assembleRelease -PbuildNumber=${{ github.run_number }}
+      - name: Stop if unsigned
+        if: env.SIGNED == 'false'
+        run: |
+          echo "::error::Signing secrets missing (KEYSTORE_B64, KEYSTORE_PASSWORD, KEY_ALIAS, KEY_PASSWORD). The code compiled, but no APK is published unless it is signed with the release key."
+          exit 1
       - name: Name the APK
         run: mv app/build/outputs/apk/release/*.apk "app/build/outputs/apk/release/onebox-0.1.${{ github.run_number }}.apk"
       - uses: actions/upload-artifact@v4
@@ -60,10 +66,6 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          if [ -z "$KEYSTORE_PATH" ]; then
-            echo "::error::Refusing to release a debug-signed APK: set the KEYSTORE_* secrets."
-            exit 1
-          fi
           gh release create "v0.1.${{ github.run_number }}" app/build/outputs/apk/release/*.apk \
             --title "Onebox 0.1.${{ github.run_number }}" \
             --notes "$(git log -1 --pretty=%B)" --target "$GITHUB_SHA"
