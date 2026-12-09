@@ -3,4 +3,11 @@
     <style name="Theme.Onebox" parent="android:Theme.Material.Light.NoActionBar">
         <item name="android:windowLightStatusBar">false</item>
     </style>
+    <!-- Themes for the email WebView: a dark one lets WebView darken the mail (algorithmic darkening). -->
+    <style name="Theme.Onebox.MailDark" parent="android:Theme.Material.NoActionBar">
+        <item name="android:isLightTheme">false</item>
+    </style>
+    <style name="Theme.Onebox.MailLight" parent="android:Theme.Material.Light.NoActionBar">
+        <item name="android:isLightTheme">true</item>
+    </style>
 </resources>

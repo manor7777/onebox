@@ -67,6 +67,8 @@ dependencies {
     implementation("androidx.lifecycle:lifecycle-runtime-compose:2.8.7")
     implementation("androidx.work:work-runtime-ktx:2.9.1")
     implementation("dev.chrisbanes.haze:haze:1.0.2")
+    // Dark mode for email bodies (algorithmic darkening in WebView).
+    implementation("androidx.webkit:webkit:1.12.1")
     implementation("org.jetbrains.kotlinx:kotlinx-serialization-json:1.7.3")
     implementation("org.jetbrains.kotlinx:kotlinx-coroutines-android:1.9.0")
     // IMAP (with IDLE) and SMTP: JavaMail for Android (EPL-2.0 / GPL-2.0 with Classpath Exception).
