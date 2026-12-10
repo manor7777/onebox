@@ -11,6 +11,7 @@ import app.onebox.data.FolderRef
 import app.onebox.data.MailItem
 import app.onebox.data.Prefs
 import app.onebox.data.PushStatus
+import app.onebox.data.RetryGate
 import app.onebox.data.Store
 import app.onebox.data.TextUtil
 import app.onebox.push.Notifier
@@ -150,6 +151,7 @@ object Mail {
         folderLists.update { m -> m.filterKeys { !it.startsWith("$id\u0001") } }
         status.update { it - id }
         baselines.remove(id)
+        failedBodies.forgetAccount(id)
         runCatching { bodies.removeAccount(id) }
         uiStores.remove(id)?.let { s -> scope.launch { runCatching { s.close() } } }
         Notifier.cancelAccount(id)
@@ -211,16 +213,7 @@ object Mail {
         // Snippets come from the phone's cached bodies. Only brand-new mail is downloaded here (a few at most, so the
         // notification has a preview and push is never held up); the rest is filled in by the background prefetch.
         val freshKeys = fresh.map { it.key }.toSet()
-        var budget = 5
-        items = items.mapIndexed { i, it ->
-            if (it.snippet != null || i >= 25) it else {
-                val body = bodies.get(a.id, it.key) ?: if (it.key in freshKeys && budget > 0) {
-                    budget--
-                    runCatching { f.getMessageByUID(it.uid)?.let { m -> Imap.body(m) } }.getOrNull()?.also { b -> bodies.put(a.id, it.key, b) }
-                } else null
-                if (body != null) it.copy(snippet = TextUtil.snippet(body.plain)) else it
-            }
-        }
+        items = withSnippets(a, f, items, limit = 25, maxDownloads = 5) { it.key in freshKeys }
         val changed = items != before
         if (changed) inboxes.update { m -> if (alive(a)) m + (a.id to items) else m }
         // The baseline is what stops old mail being notified twice, so it is saved at once; the lists can wait a moment.
@@ -267,12 +260,9 @@ object Mail {
         loadingFolder.value = ref.key
         try {
             val list = withFolder(a, ref.fullName, Folder.READ_ONLY) { _, f ->
-                val items = Imap.latest(f, a)
                 val known = folderLists.value[ref.key].orEmpty().associateBy { it.key }
-                items.mapIndexed { i, it ->
-                    val snip = known[it.key]?.snippet ?: if (i < 25) runCatching { f.getMessageByUID(it.uid)?.let(Imap::snippetOf) }.getOrNull() else null
-                    it.copy(snippet = snip)
-                }
+                val items = Imap.latest(f, a).map { it.copy(snippet = known[it.key]?.snippet) }
+                withSnippets(a, f, items, limit = 25)
             }
             folderLists.update { it + (ref.key to list) }
         } catch (e: Exception) {
@@ -309,10 +299,7 @@ object Mail {
                             val f = s.getFolder(spam.fullName) as IMAPFolder
                             f.open(Folder.READ_ONLY)
                             try {
-                                Imap.latest(f, a).mapIndexed { i, it ->
-                                    val snip = known[it.key]?.snippet ?: if (i < 15) runCatching { f.getMessageByUID(it.uid)?.let(Imap::snippetOf) }.getOrNull() else null
-                                    it.copy(snippet = snip)
-                                }
+                                withSnippets(a, f, Imap.latest(f, a).map { it.copy(snippet = known[it.key]?.snippet) }, limit = 15)
                             } finally { runCatching { f.close(false) } }
                         }
                     }.onFailure { if (!quiet) messages.tryEmit("${a.email}: ${Imap.friendly(it)}") }
@@ -375,7 +362,9 @@ object Mail {
                 val limit = prefs.cacheSize.value
                 val items = inboxes.value[a.id].orEmpty().sortedByDescending { it.date }
                 // The chosen number of newest messages, plus any of the newest 25 still lacking a list preview.
-                val want = (items.take(limit) + items.take(25).filter { it.snippet == null }).distinctBy { it.key }.filter { !bodies.has(a.id, it.key) }
+                // Messages whose body failed recently are left out, so a broken one doesn't open a connection on every wake-up.
+                val want = (items.take(limit) + items.take(25).filter { it.snippet == null }).distinctBy { it.key }
+                    .filter { !bodies.has(a.id, it.key) && failedBodies.shouldTry(a.id, it.key) }
                 for (m in items.take(25)) if (m.snippet == null) bodies.get(a.id, m.key)?.let { setSnippet(m.key, TextUtil.snippet(it.plain)) }
                 if (want.isNotEmpty()) {
                     // Its own connection, so the UI's (and its lock) is never held while this downloads.
@@ -384,14 +373,11 @@ object Mail {
                         val f = s.getFolder("INBOX") as IMAPFolder
                         f.open(Folder.READ_ONLY)
                         try {
-                            var n = 0
-                            for (m in want) {
+                            // Ten at a time: one round trip for their structure, then only their text parts.
+                            for (batch in want.chunked(10)) {
                                 if (!alive(a) || prefs.cacheSize.value < limit) break
-                                val msg = runCatching { f.getMessageByUID(m.uid) }.getOrNull() ?: continue
-                                val b = runCatching { Imap.body(msg) }.getOrNull() ?: continue
-                                bodies.put(a.id, m.key, b)
-                                setSnippet(m.key, TextUtil.snippet(b.plain))
-                                if (++n % 10 == 0) persist()
+                                for ((key, b) in downloadBodies(a, f, batch)) setSnippet(key, TextUtil.snippet(b.plain))
+                                persist()
                             }
                         } finally { runCatching { if (f.isOpen) f.close(false) } }
                     } finally { runCatching { s.close() } }
@@ -407,6 +393,49 @@ object Mail {
     }
 
     private val prefetchAgain = java.util.concurrent.ConcurrentHashMap.newKeySet<String>()
+
+    /** Bodies that failed to download or parse: skipped for an hour, so they aren't retried on every wake-up. */
+    private val failedBodies = RetryGate()
+
+    /**
+     * Fills in the snippet of the newest [limit] [items] that lack one: from the phone's cached bodies, else (for at most
+     * [maxDownloads] items that [mayDownload] allows) downloaded in one batch over the connection that has [f] open. Bodies
+     * downloaded here are kept in [bodies], so opening the message later is instant. Download errors leave snippets empty.
+     */
+    private fun withSnippets(
+        a: Account, f: IMAPFolder, items: List<MailItem>, limit: Int,
+        maxDownloads: Int = Int.MAX_VALUE, mayDownload: (MailItem) -> Boolean = { true },
+    ): List<MailItem> {
+        val found = HashMap<String, String>()
+        val need = ArrayList<MailItem>()
+        for (m in items.take(limit)) {
+            if (m.snippet != null) continue
+            val cached = bodies.get(a.id, m.key)
+            if (cached != null) found[m.key] = TextUtil.snippet(cached.plain)
+            else if (need.size < maxDownloads && mayDownload(m) && failedBodies.shouldTry(a.id, m.key)) need += m
+        }
+        runCatching { downloadBodies(a, f, need) }.getOrNull()?.forEach { (k, b) -> found[k] = TextUtil.snippet(b.plain) }
+        if (found.isEmpty()) return items
+        return items.map { m -> found[m.key]?.let { s -> m.copy(snippet = s) } ?: m }
+    }
+
+    /**
+     * Downloads the bodies of [items] from the open folder [f] in one batch, keeps them in [bodies] and returns them by
+     * message key. A body that is gone or fails is remembered in [failedBodies]; a lost connection throws (and is not).
+     */
+    private fun downloadBodies(a: Account, f: IMAPFolder, items: List<MailItem>): Map<String, Body> {
+        if (items.isEmpty()) return emptyMap()
+        val got = Imap.fetchBodies(f, items.map { it.uid })
+        val out = HashMap<String, Body>()
+        for (m in items) {
+            val b = got[m.uid]
+            if (b == null) { failedBodies.failed(a.id, m.key); continue }
+            failedBodies.succeeded(a.id, m.key)
+            bodies.put(a.id, m.key, b)
+            out[m.key] = b
+        }
+        return out
+    }
 
     private fun setSnippet(key: String, snippet: String) {
         inboxes.update { m -> m.mapValues { (_, l) -> l.map { if (it.key == key && it.snippet == null) it.copy(snippet = snippet) else it } } }
@@ -489,13 +518,16 @@ object Mail {
         m.setFlag(Flags.Flag.FLAGGED, flagged)
     }
 
-    /** Sends with SMTP, then saves a copy in Sent (Gmail does that itself). Returns an error sentence or null. */
+    /**
+     * Sends with SMTP, then saves a copy in Sent, except where the server files sent mail itself (Gmail, Outlook.com /
+     * Microsoft 365: see [app.onebox.data.Provider.savesSent]), which would otherwise show it twice. Returns an error sentence or null.
+     */
     suspend fun send(a: Account, to: String, cc: String, subject: String, text: String, inReplyTo: String?, references: String? = null): String? = withContext(Dispatchers.IO) {
         try {
             val pw = password(a)
             val msg = Imap.buildMessage(a, to, cc, subject, text, inReplyTo, references)
             Imap.send(a, pw, msg)
-            if (!a.isGmail) runCatching {
+            if (!a.serverSavesSent) runCatching {
                 withStore(a) { s ->
                     val sent = folderOf(a, s, FolderKind.Sent) ?: return@withStore
                     msg.setFlag(Flags.Flag.SEEN, true)
