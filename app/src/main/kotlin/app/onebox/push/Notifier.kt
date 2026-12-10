@@ -120,11 +120,16 @@ object Notifier {
         postSummary(nm)
     }
 
+    /** The message notifications the posted summary lists, so it is only re-posted when they change. */
+    @Volatile private var summarised: Set<String> = emptySet()
+
+    private fun children(nm: NotificationManager) = nm.activeNotifications.filter { it.id == MAIL_ID && it.tag != SUMMARY_TAG }
+
     /** "3 new messages", listing sender and subject of each, like Gmail's bundle. */
-    private fun postSummary(nm: NotificationManager) {
+    private fun postSummary(nm: NotificationManager, kids: List<android.service.notification.StatusBarNotification> = children(nm)) {
         val ctx = Mail.app
-        val kids = nm.activeNotifications.filter { it.id == MAIL_ID && it.tag != SUMMARY_TAG }
-        if (kids.isEmpty()) { nm.cancel(SUMMARY_TAG, MAIL_ID); return }
+        if (kids.isEmpty()) { nm.cancel(SUMMARY_TAG, MAIL_ID); summarised = emptySet(); return }
+        summarised = kids.mapNotNull { it.tag }.toSet()
         val style = NotificationCompat.InboxStyle()
         kids.sortedByDescending { it.notification.`when` }.take(6).forEach { sbn ->
             val who = sbn.notification.extras.getCharSequence(android.app.Notification.EXTRA_TITLE) ?: ""
@@ -210,9 +215,10 @@ object Notifier {
     fun dropStale(accountId: String, current: List<MailItem>) {
         val nm = manager(Mail.app)
         val unread = current.filter { !it.seen }.map { it.key }.toSet()
-        nm.activeNotifications.filter { it.id == MAIL_ID && it.tag != SUMMARY_TAG && it.tag?.startsWith("$accountId\u0001INBOX\u0001") == true && it.tag !in unread }
-            .forEach { nm.cancel(it.tag, MAIL_ID) }
-        tidySummary(nm)
+        val stale = nm.activeNotifications.filter { it.id == MAIL_ID && it.tag != SUMMARY_TAG && it.tag?.startsWith("$accountId\u0001INBOX\u0001") == true && it.tag !in unread }
+        stale.forEach { nm.cancel(it.tag, MAIL_ID) }
+        // Runs after every sync: leave the summary alone unless a notification actually went.
+        if (stale.isNotEmpty()) tidySummary(nm)
     }
 
     fun cancelAccount(accountId: String) {
@@ -221,9 +227,13 @@ object Notifier {
         tidySummary(nm)
     }
 
+    /** Removes the summary when no message notifications are left, and re-posts it only if the ones it lists changed. */
     private fun tidySummary(nm: NotificationManager) {
-        if (nm.activeNotifications.none { it.id == MAIL_ID && it.tag != SUMMARY_TAG }) nm.cancel(SUMMARY_TAG, MAIL_ID)
-        else if (nm.activeNotifications.any { it.tag == SUMMARY_TAG }) postSummary(nm)
+        val active = nm.activeNotifications
+        val kids = active.filter { it.id == MAIL_ID && it.tag != SUMMARY_TAG }
+        if (kids.isEmpty()) { nm.cancel(SUMMARY_TAG, MAIL_ID); summarised = emptySet(); return }
+        if (active.none { it.id == MAIL_ID && it.tag == SUMMARY_TAG }) return
+        if (kids.mapNotNull { it.tag }.toSet() != summarised) postSummary(nm, kids)
     }
 }
 
