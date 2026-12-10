@@ -1,6 +1,7 @@
 package app.onebox.mail
 
 import app.onebox.data.Account
+import app.onebox.data.Attachment
 import app.onebox.data.FolderInfo
 import app.onebox.data.Folders
 import app.onebox.data.MailItem
@@ -22,15 +23,28 @@ import javax.mail.Part
 import javax.mail.Session
 import javax.mail.UIDFolder
 import javax.mail.internet.InternetAddress
+import javax.mail.internet.MimeBodyPart
 import javax.mail.internet.MimeMessage
+import javax.mail.internet.MimeMultipart
+import javax.mail.util.ByteArrayDataSource
+import javax.activation.DataHandler
 
 /** Text of a message for the reader. */
-data class Body(val html: String?, val text: String?, val attachments: List<String>, val references: String = "") {
+data class Body(val html: String?, val text: String?, val attachments: List<Attachment>, val references: String = "") {
     val plain: String get() = text ?: html?.let(TextUtil::htmlToText).orEmpty()
 }
 
+/** A file to send with a message: its bytes are already read. */
+class OutAttachment(val name: String, val mime: String, val bytes: ByteArray)
+
 /** Thin, blocking wrappers over JavaMail. Call from a background thread. */
 object Imap {
+    init {
+        // File names in mail are often RFC 2047 encoded; decode them when reading and encode non-ASCII ones when sending.
+        System.setProperty("mail.mime.decodefilename", "true")
+        System.setProperty("mail.mime.encodefilename", "true")
+    }
+
     /**
      * Read timeout for the push connection. IDLE reads block on the socket, so this must be longer than [KEEPALIVE_MS]:
      * a keep-alive NOOP ends each IDLE well before the timeout would drop a healthy connection.
@@ -108,30 +122,50 @@ object Imap {
         )
     }
 
-    /** Reads only the text parts; attachments are listed by name but never downloaded. */
+    /** Reads only the text parts; attachments are listed (name, size, type) but not downloaded until you open one. */
     fun body(m: Message): Body {
         var html: String? = null
         var text: String? = null
-        val files = ArrayList<String>()
-        fun walk(p: Part, depth: Int) {
+        val files = ArrayList<Attachment>()
+        fun add(p: Part, path: String, fallback: String, mime: String) {
+            val name = runCatching { p.fileName }.getOrNull()?.takeIf { it.isNotBlank() } ?: fallback
+            files += Attachment(name, runCatching { p.size.toLong() }.getOrDefault(-1L), mime, path)
+        }
+        fun mimeOf(p: Part) = runCatching { p.contentType.substringBefore(';').trim().lowercase() }.getOrNull().orEmpty().ifEmpty { "application/octet-stream" }
+        fun walk(p: Part, depth: Int, path: String) {
             if (depth > 12) return
             val disposition = runCatching { p.disposition }.getOrNull()
             val isAttachment = Part.ATTACHMENT.equals(disposition, true) || (p.fileName != null && !p.isMimeType("text/*"))
             when {
                 p.isMimeType("multipart/*") -> {
                     val mp = p.content as Multipart
-                    for (i in 0 until mp.count) walk(mp.getBodyPart(i), depth + 1)
+                    for (i in 0 until mp.count) walk(mp.getBodyPart(i), depth + 1, if (path.isEmpty()) "$i" else "$path.$i")
                 }
-                isAttachment -> p.fileName?.let(files::add)
+                isAttachment -> add(p, path, "Attachment", mimeOf(p))
                 p.isMimeType("text/html") -> if (html == null) html = readText(p)
                 p.isMimeType("text/plain") -> if (text == null) text = readText(p)
-                p.isMimeType("message/rfc822") -> files += (p.fileName ?: "Attached message")
-                else -> p.fileName?.let(files::add)
+                p.isMimeType("message/rfc822") -> add(p, path, "Attached message.eml", "message/rfc822")
+                else -> if (p.fileName != null) add(p, path, "Attachment", mimeOf(p))
             }
         }
-        walk(m, 0)
+        walk(m, 0, "")
         val refs = runCatching { m.getHeader("References")?.firstOrNull() }.getOrNull().orEmpty().trim()
         return Body(html, text, files, refs)
+    }
+
+    /** The part of [m] at [path] (as in [Attachment.path]). */
+    fun partAt(m: Part, path: String): Part {
+        var p: Part = m
+        if (path.isNotEmpty()) for (i in path.split('.')) p = (p.content as Multipart).getBodyPart(i.toInt())
+        return p
+    }
+
+    /** Downloads one attachment of an open folder's message into [out]. */
+    fun downloadAttachment(folder: IMAPFolder, uid: Long, att: Attachment, out: java.io.File) {
+        val m = folder.getMessageByUID(uid) ?: throw MessagingException("This message is no longer on the server.")
+        val part = partAt(m, att.path)
+        val stream = if (att.mime == "message/rfc822") java.io.ByteArrayInputStream(java.io.ByteArrayOutputStream().also { part.writeTo(it) }.toByteArray()) else part.inputStream
+        stream.use { input -> out.outputStream().use { input.copyTo(it) } }
     }
 
     private fun readText(p: Part): String = try {
@@ -203,14 +237,39 @@ object Imap {
         session.getTransport(if (a.smtpSsl) "smtps" else "smtp").apply { connect(a.smtpHost, a.smtpPort, a.username, password); close() }
     }
 
-    fun buildMessage(a: Account, to: String, cc: String, subject: String, text: String, inReplyTo: String?, references: String? = null): MimeMessage {
+    /**
+     * The message to send. Plain [text] only, or with [html] as the alternative (multipart/alternative, plain text first),
+     * and with [attachments] the whole thing wrapped in multipart/mixed.
+     */
+    fun buildMessage(
+        a: Account, to: String, cc: String, subject: String, text: String, inReplyTo: String?, references: String? = null,
+        html: String? = null, attachments: List<OutAttachment> = emptyList(),
+    ): MimeMessage {
         val session = Session.getInstance(smtpProps(a))
         return MimeMessage(session).apply {
             setFrom(if (a.name.isNotBlank()) InternetAddress(a.email, a.name, "UTF-8") else InternetAddress(a.email))
             setRecipients(Message.RecipientType.TO, InternetAddress.parse(to, false))
             if (cc.isNotBlank()) setRecipients(Message.RecipientType.CC, InternetAddress.parse(cc, false))
             setSubject(subject, "UTF-8")
-            setText(text, "UTF-8")
+            if (html == null && attachments.isEmpty()) setText(text, "UTF-8")
+            else {
+                val textPart = MimeBodyPart().apply { setText(text, "UTF-8") }
+                val content: MimeMultipart = if (html == null) MimeMultipart("mixed").apply { addBodyPart(textPart) } else {
+                    val alt = MimeMultipart("alternative").apply {
+                        addBodyPart(textPart)
+                        addBodyPart(MimeBodyPart().apply { setContent(html, "text/html; charset=UTF-8") })
+                    }
+                    if (attachments.isEmpty()) alt else MimeMultipart("mixed").apply {
+                        addBodyPart(MimeBodyPart().apply { setContent(alt) })
+                    }
+                }
+                for (f in attachments) content.addBodyPart(MimeBodyPart().apply {
+                    dataHandler = DataHandler(ByteArrayDataSource(f.bytes, f.mime.ifBlank { "application/octet-stream" }))
+                    fileName = f.name
+                    disposition = Part.ATTACHMENT
+                })
+                setContent(content)
+            }
             sentDate = Date()
             if (!inReplyTo.isNullOrBlank()) { setHeader("In-Reply-To", inReplyTo); setHeader("References", references?.takeIf { it.isNotBlank() } ?: inReplyTo) }
             saveChanges()

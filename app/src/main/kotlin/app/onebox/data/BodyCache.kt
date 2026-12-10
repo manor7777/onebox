@@ -13,7 +13,9 @@ import java.security.MessageDigest
  * named after its account and a hash of its key, in the app's private storage. Plain JVM code (testable off-device).
  */
 class BodyCache(private val dir: File) {
-    @Serializable private class Stored(val html: String? = null, val text: String? = null, val attachments: List<String> = emptyList(), val references: String = "")
+    @Serializable private class Stored(val html: String? = null, val text: String? = null, val files: List<Attachment> = emptyList(), val references: String = "", val v: Int = 0)
+
+    private companion object { const val VERSION = 2 }
 
     private val json = Json { ignoreUnknownKeys = true }
     init {
@@ -35,8 +37,9 @@ class BodyCache(private val dir: File) {
         val f = file(accountId, key)
         if (!f.isFile) return null
         val s = json.decodeFromString(Stored.serializer(), f.readText())
+        if (s.v < VERSION) return null // cached before attachments were kept: download again
         f.setLastModified(System.currentTimeMillis()) // recently used stays longest
-        Body(s.html, s.text, s.attachments, s.references)
+        Body(s.html, s.text, s.files, s.references)
     }.getOrNull()
 
     fun put(accountId: String, key: String, b: Body) {
@@ -45,7 +48,7 @@ class BodyCache(private val dir: File) {
             // A name of its own, so two writers of the same message (opening it, background prefetch) never share a file.
             val tmp = File(f.parentFile, f.name + "." + System.nanoTime() + ".tmp")
             try {
-                tmp.writeText(json.encodeToString(Stored.serializer(), Stored(b.html, b.text, b.attachments, b.references)))
+                tmp.writeText(json.encodeToString(Stored.serializer(), Stored(b.html, b.text, b.attachments, b.references, VERSION)))
                 Files.move(tmp.toPath(), f.toPath(), StandardCopyOption.REPLACE_EXISTING, StandardCopyOption.ATOMIC_MOVE)
             } finally { tmp.delete() }
         }

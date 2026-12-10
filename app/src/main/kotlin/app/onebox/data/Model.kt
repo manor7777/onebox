@@ -68,6 +68,10 @@ data class MailItem(
     }
 }
 
+/** A file attached to a received or sent message. [path] says where it sits in the message ("1.2" = second part of the first part). */
+@Serializable
+data class Attachment(val name: String, val size: Long, val mime: String, val path: String)
+
 enum class FolderKind { Inbox, Starred, Sent, Drafts, Archive, All, Spam, Trash, Other }
 
 @Serializable

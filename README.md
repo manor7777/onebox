@@ -80,7 +80,7 @@ Choose what each direction does: mark read/unread, archive, delete or nothing. A
 <td valign="top">
 
 ### 🗂️ Offline cache
-Lists show instantly, then refresh quietly. The newest 10 messages per account are stored first, then up to 10 / 25 / 50 / 100 / 200 (your choice) in the background. Text read for list previews (also in other folders and Spam) is kept too, so opening a message is instant and works offline. A message that fails to download is left for an hour before it is tried again. Attachments are never downloaded.
+Lists show instantly, then refresh quietly. The newest 10 messages per account are stored first, then up to 10 / 25 / 50 / 100 / 200 (your choice) in the background. Text read for list previews (also in other folders and Spam) is kept too, so opening a message is instant and works offline. A message that fails to download is left for an hour before it is tried again. Attachments are listed (name and size) but only downloaded when you open or save one.
 
 </td>
 </tr>
@@ -100,7 +100,7 @@ Material You colours over a soft backdrop, frosted headers and buttons, glass pa
 </tr>
 </table>
 
-Also: reply, reply all, forward, compose (with `mailto:` links), star, mark unread, delete, pull to refresh, per-account nicknames and colours, in-app update check.
+Also: attachments (attach files when composing, open or save them from any message, also in Sent), rich-text mail (bold, italic, underline, strikethrough, lists and links in a toolbar; sent as HTML with a plain-text copy), mail wider than the screen is scaled to fit (pinch to zoom), reply, reply all, forward, compose (with `mailto:` links), star, mark unread, delete, pull to refresh, per-account nicknames and colours, in-app update check.
 
 ## Works with
 

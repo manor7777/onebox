@@ -21,6 +21,7 @@ import androidx.compose.material.icons.filled.Star
 import androidx.compose.material.icons.outlined.Archive
 import androidx.compose.material.icons.outlined.AttachFile
 import androidx.compose.material.icons.outlined.Delete
+import androidx.compose.material.icons.outlined.Download
 import androidx.compose.material.icons.outlined.MoveToInbox
 import androidx.compose.material.icons.outlined.Image
 import androidx.compose.material.icons.outlined.DarkMode
@@ -44,6 +45,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import app.onebox.data.Attachment
 import app.onebox.data.FolderKind
 import app.onebox.data.MailItem
 import app.onebox.data.Reply
@@ -54,6 +56,7 @@ import app.onebox.mail.Mail
 import dev.chrisbanes.haze.HazeState
 import dev.chrisbanes.haze.haze
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
 private sealed interface Loaded {
     data object Loading : Loaded
@@ -146,13 +149,7 @@ fun MessageScreen(
                         MessageBody(hz, l.body, m.fromAddr)
                         if (l.body.attachments.isNotEmpty()) {
                             Spacer(Modifier.height(12.dp))
-                            l.body.attachments.forEach { name ->
-                                Row(Modifier.padding(vertical = 3.dp), verticalAlignment = Alignment.CenterVertically) {
-                                    androidx.compose.material3.Icon(Icons.Outlined.AttachFile, null, Modifier.size(16.dp), tint = MaterialTheme.colorScheme.onSurfaceVariant)
-                                    Text(name, Modifier.padding(start = 6.dp), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                                }
-                            }
-                            Text("Open attachments in your provider's web mail for now.", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                            l.body.attachments.forEach { att -> AttachmentRow(m, att) }
                         }
                         Spacer(Modifier.height(20.dp))
                         Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
@@ -163,6 +160,65 @@ fun MessageScreen(
                     }
                 }
             }
+        }
+    }
+}
+
+private fun sizeLabel(b: Long) = when {
+    b < 0 -> ""
+    b < 1024 -> "$b B"
+    b < 1024 * 1024 -> "${b / 1024} KB"
+    else -> "%.1f MB".format(b / 1048576.0)
+}
+
+/** One attachment: tap to download and open it with another app, or the save button to keep a copy. */
+@Composable
+private fun AttachmentRow(m: MailItem, att: Attachment) {
+    val ctx = androidx.compose.ui.platform.LocalContext.current
+    val scope = rememberCoroutineScope()
+    var busy by remember { mutableStateOf(false) }
+    var pending by remember { mutableStateOf<java.io.File?>(null) }
+    val saver = androidx.activity.compose.rememberLauncherForActivityResult(
+        androidx.activity.result.contract.ActivityResultContracts.CreateDocument(att.mime.ifBlank { "application/octet-stream" }),
+    ) { uri ->
+        val f = pending
+        if (uri != null && f != null) scope.launch {
+            val ok = withContext(kotlinx.coroutines.Dispatchers.IO) {
+                runCatching { ctx.contentResolver.openOutputStream(uri)!!.use { o -> f.inputStream().use { it.copyTo(o) } } }.isSuccess
+            }
+            android.widget.Toast.makeText(ctx, if (ok) "Saved" else "Couldn't save the file", android.widget.Toast.LENGTH_SHORT).show()
+        }
+    }
+    fun run(then: (java.io.File) -> Unit) {
+        if (busy) return
+        busy = true
+        scope.launch {
+            try { then(Mail.downloadAttachment(m, att)) }
+            catch (e: Exception) { android.widget.Toast.makeText(ctx, Imap.friendly(e), android.widget.Toast.LENGTH_LONG).show() }
+            finally { busy = false }
+        }
+    }
+    fun open(f: java.io.File) {
+        val uri = androidx.core.content.FileProvider.getUriForFile(ctx, ctx.packageName + ".files", f)
+        val intent = Intent(Intent.ACTION_VIEW).setDataAndType(uri, att.mime.ifBlank { "*/*" })
+            .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_ACTIVITY_NEW_TASK)
+        try { ctx.startActivity(intent) }
+        catch (e: android.content.ActivityNotFoundException) { android.widget.Toast.makeText(ctx, "No app can open this file. Try Save.", android.widget.Toast.LENGTH_LONG).show() }
+    }
+    Row(
+        Modifier.fillMaxWidth().padding(vertical = 3.dp).clip(RoundedCornerShape(14.dp)).background(MaterialTheme.colorScheme.onSurface.copy(alpha = 0.06f))
+            .tap { run(::open) }.padding(start = 12.dp, top = 4.dp, bottom = 4.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        if (busy) CircularProgressIndicator(Modifier.size(18.dp), strokeWidth = 2.dp)
+        else androidx.compose.material3.Icon(Icons.Outlined.AttachFile, null, Modifier.size(18.dp), tint = MaterialTheme.colorScheme.onSurfaceVariant)
+        Column(Modifier.padding(start = 10.dp).weight(1f)) {
+            Text(att.name, style = MaterialTheme.typography.bodyMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            val sz = sizeLabel(att.size)
+            if (sz.isNotEmpty()) Text(sz, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        }
+        Box(Modifier.size(44.dp).tap { run { f -> pending = f; saver.launch(att.name) } }, contentAlignment = Alignment.Center) {
+            androidx.compose.material3.Icon(Icons.Outlined.Download, "Save", Modifier.size(20.dp), tint = MaterialTheme.colorScheme.onSurfaceVariant)
         }
     }
 }
@@ -206,7 +262,7 @@ private fun MessageBody(hz: HazeState, body: Body, fromAddr: String) {
         }
     }
     val doc = remember(body, dark, images) {
-        val css = "<meta name=\"viewport\" content=\"width=device-width, initial-scale=1\"><style>" +
+        val css = "<meta name=\"viewport\" content=\"width=device-width\"><style>" +
             "body{margin:0;padding:14px;font-family:sans-serif;font-size:15px;line-height:1.45;color:#202124;background:#fff;word-wrap:break-word;overflow-wrap:anywhere}" +
             "img{max-width:100%!important;height:auto!important}table{max-width:100%!important}pre{white-space:pre-wrap}a{color:#1a73e8}</style>"
         // A content policy as the very first thing in the page: nothing from the mail can fetch styles, fonts, frames or
@@ -227,6 +283,12 @@ private fun MessageBody(hz: HazeState, body: Body, fromAddr: String) {
                     settings.javaScriptEnabled = false
                     settings.allowFileAccess = false
                     settings.allowContentAccess = false
+                    // Fit to screen: mail laid out wider than the phone is scaled down to fit instead of scrolling sideways.
+                    settings.useWideViewPort = true
+                    settings.loadWithOverviewMode = true
+                    settings.setSupportZoom(true)
+                    settings.builtInZoomControls = true
+                    settings.displayZoomControls = false
                     settings.blockNetworkImage = !images
                     settings.blockNetworkLoads = !images
                     applyDarkMode(settings, dark)

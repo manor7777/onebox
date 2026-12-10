@@ -2,6 +2,7 @@ package app.onebox.mail
 
 import android.content.Context
 import app.onebox.data.Account
+import app.onebox.data.Attachment
 import app.onebox.data.Baseline
 import app.onebox.data.BodyCache
 import app.onebox.data.CacheFile
@@ -87,6 +88,7 @@ object Mail {
         folders.value = c.folders.filterKeys { it in ids }
         folderLists.value = c.lists.filterKeys { k -> k.substringBefore('\u0001') in ids || k.startsWith(FolderRef.UNIFIED) }
         bodies = BodyCache(java.io.File(app.cacheDir, "bodies"))
+        Thread { cleanAttachments() }.start()
         baselines.putAll(c.baselines.filterKeys { it in ids })
         scope.launch {
             var tick = 0
@@ -339,6 +341,29 @@ object Mail {
         body
     }
 
+    /** Downloads one attachment into the app's cache (kept for a day) and returns the file. */
+    suspend fun downloadAttachment(item: MailItem, att: Attachment): java.io.File = withContext(Dispatchers.IO) {
+        val a = account(item.accountId) ?: error("Account removed")
+        val safeName = att.name.replace(Regex("[\\\\/:*?\"<>|\\u0000-\\u001f]"), "_").trim().trim('.').ifEmpty { "attachment" }.take(100)
+        val h = java.security.MessageDigest.getInstance("SHA-1").digest("${item.key}/${att.path}".toByteArray()).joinToString("") { "%02x".format(it) }.take(16)
+        val dir = java.io.File(app.cacheDir, "attachments/$h").apply { mkdirs() }
+        val out = java.io.File(dir, safeName)
+        if (!out.isFile || out.length() == 0L) {
+            val tmp = java.io.File(dir, "$safeName.part")
+            try {
+                withFolder(a, item.folder, Folder.READ_ONLY) { _, f -> Imap.downloadAttachment(f, item.uid, att, tmp) }
+                if (!tmp.renameTo(out)) error("Couldn't save the attachment.")
+            } finally { tmp.delete() }
+        }
+        out
+    }
+
+    /** Removes downloaded attachments older than a day. */
+    private fun cleanAttachments() = runCatching {
+        val cutoff = System.currentTimeMillis() - 24 * 3600_000L
+        java.io.File(app.cacheDir, "attachments").listFiles()?.forEach { d -> if (d.lastModified() < cutoff) d.deleteRecursively() }
+    }
+
     private fun markSeenOnServer(a: Account, item: MailItem) = withFolder(a, item.folder, Folder.READ_WRITE) { _, f ->
         f.getMessageByUID(item.uid)?.setFlag(Flags.Flag.SEEN, true)
     }
@@ -522,10 +547,13 @@ object Mail {
      * Sends with SMTP, then saves a copy in Sent, except where the server files sent mail itself (Gmail, Outlook.com /
      * Microsoft 365: see [app.onebox.data.Provider.savesSent]), which would otherwise show it twice. Returns an error sentence or null.
      */
-    suspend fun send(a: Account, to: String, cc: String, subject: String, text: String, inReplyTo: String?, references: String? = null): String? = withContext(Dispatchers.IO) {
+    suspend fun send(
+        a: Account, to: String, cc: String, subject: String, text: String, inReplyTo: String?, references: String? = null,
+        html: String? = null, attachments: List<OutAttachment> = emptyList(),
+    ): String? = withContext(Dispatchers.IO) {
         try {
             val pw = password(a)
-            val msg = Imap.buildMessage(a, to, cc, subject, text, inReplyTo, references)
+            val msg = Imap.buildMessage(a, to, cc, subject, text, inReplyTo, references, html, attachments)
             Imap.send(a, pw, msg)
             if (!a.serverSavesSent) runCatching {
                 withStore(a) { s ->

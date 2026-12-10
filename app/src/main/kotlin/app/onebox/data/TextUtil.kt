@@ -87,6 +87,9 @@ object TextUtil {
     fun plainToHtml(text: String) = "<div style=\"white-space:pre-wrap;word-wrap:break-word\">" +
         links.replace(escapeHtml(text)) { "<a href=\"${it.value}\">${it.value}</a>" } + "</div>"
 
+    /** Plain text (a quoted reply, a mailto body) as the starting HTML of the editor: escaped, one line per `<div>`. */
+    fun plainToEditorHtml(text: String) = text.replace("\r\n", "\n").lines().joinToString("") { l -> "<div>" + (if (l.isEmpty()) "<br>" else escapeHtml(l)) + "</div>" }
+
     private val colorSchemeMeta = Regex("(?i)<meta[^>]+name\\s*=\\s*[\"']?(color-scheme|supported-color-schemes)[\"']?[^>]*>")
     private val colorSchemeCss = Regex("(?i)(supported-)?color-schemes?\\s*:\\s*[^;\"'}]*;?")
 
