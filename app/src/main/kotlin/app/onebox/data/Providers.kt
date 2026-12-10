@@ -19,6 +19,11 @@ data class Provider(
     val steps: List<String>,
     /** Shown in a warning box above the steps. */
     val warning: String? = null,
+    /**
+     * The server files mail sent over SMTP in the Sent folder by itself (Gmail, Outlook.com / Microsoft 365). Onebox then
+     * doesn't append its own copy, which would show up twice.
+     */
+    val savesSent: Boolean = false,
 )
 
 object Providers {
@@ -34,6 +39,7 @@ object Providers {
             "You won't see that password again, but you can always make a new one. Revoking it on the same page signs Onebox out.",
         ),
         warning = "Use the app password, not your normal Google password. Work or school accounts may have app passwords turned off by their admin.",
+        savesSent = true,
     )
     val yahoo = Provider(
         id = "yahoo", label = "Yahoo", domains = listOf("yahoo.com", "yahoo.co.uk", "ymail.com", "rocketmail.com"),
@@ -89,6 +95,7 @@ object Providers {
             "Copy the password, come back here and paste it into App password.",
         ),
         warning = "Microsoft has switched off password sign-in for most Outlook.com and Hotmail accounts, so this may be refused even with an app password. Work accounts on your own domain may still work.",
+        savesSent = true,
     )
     val other = Provider(
         id = "other", label = "Other", domains = emptyList(),

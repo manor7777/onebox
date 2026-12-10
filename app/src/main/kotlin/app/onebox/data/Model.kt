@@ -24,6 +24,8 @@ data class Account(
     val nickname: String = "",
 ) {
     val isGmail get() = imapHost.equals("imap.gmail.com", ignoreCase = true)
+    /** The server saves sent mail in Sent itself, so Onebox mustn't append a copy (see [Provider.savesSent]). */
+    val serverSavesSent get() = isGmail || Providers.of(this).savesSent
     /** What the inbox tag says: the nickname, else the part of the address before the @. */
     val tag get() = nickname.trim().ifEmpty { email.substringBefore('@') }
 
