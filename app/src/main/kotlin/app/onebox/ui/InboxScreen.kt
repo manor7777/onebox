@@ -1,6 +1,11 @@
 package app.onebox.ui
 
+import androidx.compose.animation.animateContentSize
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.ui.semantics.role
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
@@ -13,6 +18,7 @@ import androidx.compose.material.icons.outlined.Delete
 import androidx.compose.material.icons.outlined.MarkEmailRead
 import androidx.compose.material.icons.outlined.MarkEmailUnread
 import androidx.compose.material.icons.outlined.Edit
+import androidx.compose.material.icons.outlined.FilterList
 import androidx.compose.material.icons.outlined.Menu
 import androidx.compose.material.icons.outlined.PersonAdd
 import androidx.compose.material3.*
@@ -61,7 +67,16 @@ fun InboxScreen(
     val status by Mail.status.collectAsStateWithLifecycle()
     val scope = rememberCoroutineScope()
     val byId = accounts.associateBy { it.id }
-    val items = if (folder == null) inbox else lists[folder.key].orEmpty()
+    val all = if (folder == null) inbox else lists[folder.key].orEmpty()
+    // The unread filter (the button at the bottom left), like iOS Mail's. Mail you open while filtering stays in the list
+    // until you turn the filter off or switch folders, so it doesn't vanish from under your finger.
+    var unreadOnly by androidx.compose.runtime.saveable.rememberSaveable { mutableStateOf(false) }
+    val keep = remember(unreadOnly, folder?.key) { HashSet<String>() }
+    val items = if (!unreadOnly) all else {
+        all.forEach { if (!it.seen) keep.add(it.key) }
+        all.filter { it.key in keep }
+    }
+    val unreadCount = all.count { !it.seen }
     val busy = if (folder == null) refreshing else loading == folder.key
     val multi = accounts.size > 1
     val swipeLeft by Mail.prefs.swipeLeft.collectAsStateWithLifecycle()
@@ -115,7 +130,12 @@ fun InboxScreen(
                         accounts.isEmpty() -> item { Welcome(hz, onAddAccount) }
                         items.isEmpty() -> item {
                             Text(
-                                if (busy) "Loading…" else if (folder == null) "Your inbox is empty." else "Nothing in this folder.",
+                                when {
+                                    busy -> "Loading…"
+                                    unreadOnly -> "No unread mail."
+                                    folder == null -> "Your inbox is empty."
+                                    else -> "Nothing in this folder."
+                                },
                                 Modifier.fillMaxWidth().padding(top = 64.dp), color = MaterialTheme.colorScheme.onSurfaceVariant,
                                 textAlign = androidx.compose.ui.text.style.TextAlign.Center,
                             )
@@ -148,6 +168,11 @@ fun InboxScreen(
                 }
             }
         }
+        if (accounts.isNotEmpty()) UnreadFilterButton(
+            hz, active = unreadOnly, count = unreadCount,
+            modifier = Modifier.align(Alignment.BottomStart).navigationBarsPadding().padding(start = 20.dp, bottom = 20.dp),
+            onClick = { unreadOnly = !unreadOnly },
+        )
         if (accounts.isNotEmpty()) GlassPillButton(
             hz, Icons.Outlined.Edit, "Compose",
             Modifier.align(Alignment.BottomEnd).navigationBarsPadding().padding(end = 20.dp, bottom = 20.dp).heightIn(min = 56.dp),
@@ -155,6 +180,35 @@ fun InboxScreen(
         )
     }
 }
+
+/**
+ * The unread filter, after iOS Mail's filter button but in Onebox's glass: off, a round glass button with the filter
+ * icon; on, it grows into a pill tinted in the accent colour that says what is filtered ("Unread · 4"). Tap to toggle.
+ */
+@Composable
+private fun UnreadFilterButton(hz: HazeState, active: Boolean, count: Int, modifier: Modifier = Modifier, onClick: () -> Unit) {
+    val accent = MaterialTheme.colorScheme.primary
+    val tint by androidx.compose.animation.animateColorAsState(if (active) accent else MaterialTheme.colorScheme.onSurface, label = "filterTint")
+    val fill by androidx.compose.animation.animateColorAsState(if (active) accent.copy(alpha = 0.20f) else Color.Transparent, label = "filterFill")
+    val view = androidx.compose.ui.platform.LocalView.current
+    Row(
+        modifier.heightIn(min = 56.dp).widthIn(min = 56.dp).glass(hz).background(fill, CircleShape)
+            .then(if (active) Modifier.accentRim(accent) else Modifier)
+            .tap { view.performHapticFeedback(android.view.HapticFeedbackConstants.CONTEXT_CLICK); onClick() }
+            .semantics { role = androidx.compose.ui.semantics.Role.Switch; stateDescription = if (active) "Showing unread only" else "Showing all mail" }
+            .animateContentSize(androidx.compose.animation.core.spring(dampingRatio = 0.8f, stiffness = 500f))
+            .padding(horizontal = 16.dp),
+        verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.Center,
+    ) {
+        Icon(Icons.Outlined.FilterList, if (active) null else "Show unread only", Modifier.size(22.dp), tint = tint)
+        if (active) Text(
+            if (count > 0) "Unread · $count" else "Unread", Modifier.padding(start = 8.dp),
+            fontWeight = FontWeight.SemiBold, style = MaterialTheme.typography.labelLarge, color = tint,
+        )
+    }
+}
+
+private fun Modifier.accentRim(c: Color) = this.border(1.5.dp, c.copy(alpha = 0.7f), CircleShape)
 
 /**
  * Swipe actions (chosen in Settings), Gmail-style and deliberately hard to trigger by accident: the row must be dragged

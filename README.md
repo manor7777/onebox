@@ -46,7 +46,7 @@ A deliberately small Android mail app: add your accounts, and everything lands i
 <td width="50%" valign="top">
 
 ### 📥 Unified inbox
-Every account's INBOX merged, newest first, grouped under *Today*, *Yesterday* and weekdays like Apple Mail. With more than one account, each message carries a coloured dot and the account's name (the nickname you chose, e.g. *Work*). Each account's own inbox is one tap away in the menu.
+Every account's INBOX merged, newest first, grouped under *Today*, *Yesterday* and weekdays like Apple Mail. With more than one account, each message carries a coloured dot and the account's name (the nickname you chose, e.g. *Work*). Each account's own inbox is one tap away in the menu. The **unread filter** at the bottom left (like iOS Mail's, in glass) shows only unread mail in any list and turns into an *Unread · 4* pill while on; mail you open stays put until you turn it off.
 
 </td>
 <td width="50%" valign="top">
@@ -80,7 +80,7 @@ Choose what each direction does: mark read/unread, archive, delete or nothing. A
 <td valign="top">
 
 ### 🗂️ Offline cache
-Lists show instantly, then refresh quietly. The newest 10 messages per account are stored first, then up to 10 / 25 / 50 / 100 / 200 (your choice) in the background. Opening a message is instant and works offline. Attachments are never downloaded.
+Lists show instantly, then refresh quietly. The newest 10 messages per account are stored first, then up to 10 / 25 / 50 / 100 / 200 (your choice) in the background. Text read for list previews (also in other folders and Spam) is kept too, so opening a message is instant and works offline. A message that fails to download is left for an hour before it is tried again. Attachments are never downloaded.
 
 </td>
 </tr>
@@ -106,15 +106,15 @@ Also: reply, reply all, forward, compose (with `mailto:` links), star, mark unre
 
 | Provider | Sign-in | Notes |
 |---|---|---|
-| **Gmail** | App password | Archive moves to *All Mail*, like the Gmail app |
+| **Gmail** | App password | Archive moves to *All Mail*, like the Gmail app. Gmail files sent mail itself |
 | **iCloud Mail** | App password | |
 | **Yahoo** | App password | |
 | **Fastmail** | App password | |
 | **AOL** | App password | |
 | **Any IMAP / SMTP server** | Password | Server settings are guessed from the address, or enter your own |
-| Outlook.com / Hotmail | Password | Microsoft has switched off password sign-in for most accounts, so these may not work |
+| Outlook.com / Hotmail | Password | Microsoft has switched off password sign-in for most accounts, so these may not work. Outlook.com and Microsoft 365 file sent mail themselves |
 
-Onebox needs a server that offers IMAP. Servers without `IDLE` still work and are checked every 2 minutes.
+Onebox needs a server that offers IMAP. Servers without `IDLE` still work and are checked every 2 minutes. After sending, Onebox saves a copy in your *Sent* folder, except on servers that do that themselves (Gmail, Outlook.com / Microsoft 365), so nothing shows up twice.
 
 ## Signing in: app passwords
 
@@ -144,7 +144,7 @@ flowchart LR
     B -. "NOOP every 9 min" .-> A
 ```
 
-For each account Onebox opens the INBOX and sends IMAP `IDLE`. The server answers the moment mail arrives; Onebox reads the new headers, posts a notification, and idles again. Every 9 minutes it sends a `NOOP` to keep the connection alive through mobile networks. A dropped connection or a network change (Wi-Fi ↔ mobile) reconnects straight away, and failures retry with backoff.
+For each account Onebox opens the INBOX and sends IMAP `IDLE`. The server answers the moment mail arrives; Onebox reads the new headers, posts a notification, and idles again. Every 9 minutes it sends a `NOOP` to keep the connection alive through mobile networks; that wake-up only re-reads the inbox if the server reported something (new, removed or re-flagged mail), plus a full check once an hour, so a quiet inbox costs almost no battery. A dropped connection or a network change (Wi-Fi ↔ mobile) reconnects straight away, and failures retry with backoff.
 
 Android only lets an app keep connections open from a **foreground service**, which must show a notification. Onebox keeps it as quiet as possible: a silent, minimised channel called *Push service* with no status-bar icon, not marked ongoing (so on Android 14+ you can swipe it away) and never re-posted. **Settings → Instant mail → Hide the "Instant mail" notification** opens that channel's settings; turn it off and the notification disappears while the service keeps running.
 
