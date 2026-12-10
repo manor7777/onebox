@@ -145,7 +145,23 @@ object Imap {
         runCatching { p.inputStream.readBytes().toString(Charsets.UTF_8) }.getOrDefault("")
     }
 
-    fun snippetOf(m: Message): String = TextUtil.snippet(body(m).plain)
+    private val structureProfile = FetchProfile().apply {
+        add(FetchProfile.Item.CONTENT_INFO) // BODYSTRUCTURE: walking the parts then costs no round trip per part
+        add(UIDFolder.FetchProfileItem.UID)
+    }
+
+    /**
+     * The text of several messages of an open folder, by UID: the messages are looked up and their structure fetched in
+     * one batch each, then only the text parts are downloaded. A UID that is gone or whose body fails to download or
+     * parse maps to null, so the caller can remember it and not retry at once.
+     */
+    fun fetchBodies(folder: IMAPFolder, uids: List<Long>): Map<Long, Body?> {
+        if (uids.isEmpty()) return emptyMap()
+        val msgs = folder.getMessagesByUID(uids.toLongArray()).filterNotNull().toTypedArray<Message>()
+        if (msgs.isNotEmpty()) runCatching { folder.fetch(msgs, structureProfile) }
+        val byUid = msgs.associateBy { runCatching { folder.getUID(it) }.getOrDefault(-1L) }
+        return uids.associateWith { uid -> byUid[uid]?.let { m -> runCatching { body(m) }.getOrNull() } }
+    }
 
     fun move(folder: IMAPFolder, msgs: Array<Message>, dest: Folder) {
         val store = folder.store as IMAPStore
