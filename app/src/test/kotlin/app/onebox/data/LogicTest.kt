@@ -92,10 +92,10 @@ class LogicTest {
         val dir = kotlin.io.path.createTempDirectory("bodies").toFile()
         val c = app.onebox.data.BodyCache(dir)
         assertNull(c.get("acc1", "k1"))
-        c.put("acc1", "k1", app.onebox.mail.Body("<p>Hi</p>", null, listOf("a.pdf")))
+        c.put("acc1", "k1", app.onebox.mail.Body("<p>Hi</p>", null, listOf(Attachment("a.pdf", 10L, "application/pdf", "1"))))
         c.put("acc2", "k1", app.onebox.mail.Body(null, "plain", emptyList()))
         val b = c.get("acc1", "k1")!!
-        assertEquals("<p>Hi</p>", b.html); assertEquals(listOf("a.pdf"), b.attachments)
+        assertEquals("<p>Hi</p>", b.html); assertEquals(listOf("a.pdf"), b.attachments.map { it.name })
         assertEquals("plain", c.get("acc2", "k1")!!.text)
         assertEquals(2, c.count())
         c.removeAccount("acc1")
