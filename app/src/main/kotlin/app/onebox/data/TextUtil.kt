@@ -8,8 +8,11 @@ import java.util.Locale
 
 /** Pure text helpers (no Android), unit-tested on the JVM. */
 object TextUtil {
-    private val dropBlocks = Regex("(?is)<(style|script|head|title)[^>]*>.*?</\\1>")
-    private val comments = Regex("(?s)<!--.*?-->")
+    private val dropBlocks = Regex("(?is)<(style|script|head|title|xml)\\b[^>]*>.*?</\\1\\s*>")
+    private val unclosedStyle = Regex("(?is)<style\\b[^>]*>.*?(?=<body\\b|$)")
+    private val comments = Regex("(?s)<!--.*?-->|<!\\[(?:end)?if[^\\]]*\\]>")
+    private val cssRule = Regex("[^{}\\n]{1,200}\\{[^{}]*:[^{}]*\\}")
+    private val markupTag = Regex("(?i)</?(html|head|body|div|table|td|tr|span|p|style|meta|font|br)\\b[^>]*>")
     private val breaks = Regex("(?i)<(br|/p|/div|/tr|/li|/h[1-6])[^>]*>")
     private val tags = Regex("(?s)<[^>]+>")
     private val numeric = Regex("&#(x?[0-9a-fA-F]+);")
@@ -17,7 +20,7 @@ object TextUtil {
     private val blankLines = Regex("\\n\\s*\\n+")
 
     fun htmlToText(html: String): String {
-        var s = html.replace(comments, "").replace(dropBlocks, " ").replace(breaks, "\n").replace(tags, " ")
+        var s = html.replace(comments, "").replace(dropBlocks, " ").replace(unclosedStyle, " ").replace(breaks, "\n").replace(tags, " ")
         s = s.replace("&nbsp;", " ").replace("&lt;", "<").replace("&gt;", ">").replace("&quot;", "\"")
             .replace("&#39;", "'").replace("&apos;", "'").replace("&zwnj;", "").replace("&rsquo;", "’")
             .replace("&lsquo;", "‘").replace("&ldquo;", "“").replace("&rdquo;", "”")
@@ -29,6 +32,15 @@ object TextUtil {
         }
         s = s.replace("&amp;", "&")
         return s.lines().joinToString("\n") { it.replace(spaces, " ").trim() }.replace(blankLines, "\n\n").trim()
+    }
+
+    /**
+     * True if a "plain text" part is really markup: CSS rules or HTML tags. Some senders' generated text parts are the
+     * HTML with only the tags removed, leaving the styles ("html, body { font-family: ... }") as the visible text.
+     */
+    fun looksLikeMarkup(text: String): Boolean {
+        val head = text.take(4000)
+        return cssRule.findAll(head).take(2).count() >= 2 || markupTag.findAll(head).take(3).count() >= 3
     }
 
     /** One line for the list: no quoted replies, no "On ... wrote:" line, whitespace collapsed, at most [max] chars. */
