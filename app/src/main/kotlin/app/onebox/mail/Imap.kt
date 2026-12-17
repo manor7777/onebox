@@ -31,7 +31,8 @@ import javax.activation.DataHandler
 
 /** Text of a message for the reader. */
 data class Body(val html: String?, val text: String?, val attachments: List<Attachment>, val references: String = "") {
-    val plain: String get() = text ?: html?.let(TextUtil::htmlToText).orEmpty()
+    /** The text part, unless it is markup junk some senders auto-generate (CSS, Outlook XML): then the HTML as text. */
+    val plain: String get() = text?.takeUnless { html != null && TextUtil.looksLikeMarkup(it) } ?: html?.let(TextUtil::htmlToText) ?: text.orEmpty()
 }
 
 /** A file to send with a message: its bytes are already read. */

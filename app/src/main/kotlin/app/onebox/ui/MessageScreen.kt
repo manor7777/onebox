@@ -263,8 +263,11 @@ private fun MessageBody(hz: HazeState, body: Body, fromAddr: String) {
     }
     val doc = remember(body, dark, images) {
         val css = "<meta name=\"viewport\" content=\"width=device-width\"><style>" +
-            "body{margin:0;padding:14px;font-family:sans-serif;font-size:15px;line-height:1.45;color:#202124;background:#fff;word-wrap:break-word;overflow-wrap:anywhere}" +
-            "img{max-width:100%!important;height:auto!important}table{max-width:100%!important}pre{white-space:pre-wrap}a{color:#1a73e8}</style>"
+            "body{margin:0;padding:14px;font-family:sans-serif;font-size:15px;line-height:1.45;color:#202124;background:#fff;word-wrap:break-word;overflow-wrap:break-word}" +
+            // break-word, not anywhere: "anywhere" lets a table column shrink to one letter (words stacked letter by letter).
+            // A table wider than the phone is zoomed out to fit instead.
+            "td,th{word-break:normal!important;overflow-wrap:normal!important}" +
+            "img{max-width:100%!important;height:auto!important}pre{white-space:pre-wrap}a{color:#1a73e8}</style>"
         // A content policy as the very first thing in the page: nothing from the mail can fetch styles, fonts, frames or
         // scripts from the web, and images only once you allowed them. (Blocking images alone leaves those open to trackers.)
         val csp = "<meta http-equiv=\"Content-Security-Policy\" content=\"default-src 'none'; style-src 'unsafe-inline'; font-src data:; img-src data: cid:" +

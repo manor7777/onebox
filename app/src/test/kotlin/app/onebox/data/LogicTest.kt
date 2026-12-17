@@ -151,4 +151,14 @@ class LogicTest {
         assertEquals(9L, ok?.versionCode)
         assertNull(app.onebox.update.UpdateChecker.parse(json("https://evil.example/o.apk")))
     }
+
+    @Test fun junkTextPartFallsBackToHtml() {
+        val junk = "96 html, body { font-family:Helvetica, Arial, sans-serif !important; } table, td { font-family: Arial !important; }\nHave 50% off"
+        assertTrue(TextUtil.looksLikeMarkup(junk))
+        assertFalse(TextUtil.looksLikeMarkup("Hi Sam,\nSee you at 7 {maybe}.\nThanks"))
+        val html = "<html><head><!--[if gte mso 9]><xml><o:PixelsPerInch>96</o:PixelsPerInch></xml><![endif]-->" +
+            "<style>html, body { font-family:Helvetica; }</style></head><body><p>Your order is on its way</p></body></html>"
+        assertEquals("Your order is on its way", TextUtil.htmlToText(html))
+        assertEquals("Your order is on its way", TextUtil.htmlToText("<style>p{color:red} <body><p>Your order is on its way</p></body>"))
+    }
 }
