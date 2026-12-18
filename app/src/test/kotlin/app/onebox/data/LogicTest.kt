@@ -161,4 +161,11 @@ class LogicTest {
         assertEquals("Your order is on its way", TextUtil.htmlToText(html))
         assertEquals("Your order is on its way", TextUtil.htmlToText("<style>p{color:red} <body><p>Your order is on its way</p></body>"))
     }
+
+    @Test fun previewDropsEntityAndInvisibleFiller() {
+        val text = "Football's on the menu.\u200C\u00A0\u034F\u2007 &shy; &shy; &#847; &zwnj; &shy; Kick off the weekend with 2-for-1"
+        assertEquals("Football's on the menu. Kick off the weekend with 2-for-1", TextUtil.snippet(text))
+        assertEquals("Fish & chips £5 é", TextUtil.htmlToText("<p>Fish &amp; chips &pound;5 &#xE9;&shy;</p>"))
+        assertEquals("a &lt; b &unknown;", TextUtil.decodeEntities("a &amp;lt; b &unknown;"))
+    }
 }
