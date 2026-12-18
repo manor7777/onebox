@@ -15,23 +15,41 @@ object TextUtil {
     private val markupTag = Regex("(?i)</?(html|head|body|div|table|td|tr|span|p|style|meta|font|br)\\b[^>]*>")
     private val breaks = Regex("(?i)<(br|/p|/div|/tr|/li|/h[1-6])[^>]*>")
     private val tags = Regex("(?s)<[^>]+>")
-    private val numeric = Regex("&#(x?[0-9a-fA-F]+);")
-    private val spaces = Regex("[ \\t\\u00A0\\u200B\\u200C\\u034F]+")
+    private val entity = Regex("&(#[xX]?[0-9a-fA-F]{1,7}|[a-zA-Z][a-zA-Z0-9]{1,15});")
+    // Invisible characters senders pad previews with (soft hyphens, zero-width joiners, combining grapheme joiners...).
+    private val invisible = Regex("[\\u00AD\\u034F\\u061C\\u115F\\u1160\\u17B4\\u17B5\\u180E\\u200B-\\u200F\\u202A-\\u202E\\u2060-\\u206F\\u3164\\uFEFF\\uFFA0]")
+    private val spaces = Regex("[ \\t\\u00A0\\u1680\\u2000-\\u200A\\u202F\\u205F\\u3000]+")
+    private val named = mapOf(
+        "nbsp" to " ", "lt" to "<", "gt" to ">", "quot" to "\"", "apos" to "'", "amp" to "&",
+        "shy" to "", "zwnj" to "", "zwj" to "", "lrm" to "", "rlm" to "",
+        "ensp" to " ", "emsp" to " ", "thinsp" to " ", "hairsp" to " ",
+        "rsquo" to "’", "lsquo" to "‘", "ldquo" to "“", "rdquo" to "”", "sbquo" to "‚", "bdquo" to "„",
+        "laquo" to "«", "raquo" to "»", "lsaquo" to "‹", "rsaquo" to "›",
+        "mdash" to "—", "ndash" to "–", "hellip" to "…", "bull" to "•", "middot" to "·", "prime" to "′",
+        "copy" to "©", "reg" to "®", "trade" to "™", "deg" to "°", "plusmn" to "±", "times" to "×", "divide" to "÷",
+        "euro" to "€", "pound" to "£", "yen" to "¥", "cent" to "¢", "sect" to "§", "para" to "¶",
+        "frac12" to "½", "frac14" to "¼", "frac34" to "¾", "iexcl" to "¡", "iquest" to "¿",
+        "rarr" to "→", "larr" to "←", "uarr" to "↑", "darr" to "↓", "check" to "✓", "hearts" to "♥", "star" to "☆",
+        "eacute" to "é", "egrave" to "è", "ecirc" to "ê", "euml" to "ë", "aacute" to "á", "agrave" to "à", "acirc" to "â",
+        "auml" to "ä", "aring" to "å", "atilde" to "ã", "iacute" to "í", "iuml" to "ï", "oacute" to "ó", "ocirc" to "ô",
+        "ouml" to "ö", "otilde" to "õ", "oslash" to "ø", "uacute" to "ú", "ugrave" to "ù", "uuml" to "ü", "ccedil" to "ç",
+        "ntilde" to "ñ", "szlig" to "ß", "aelig" to "æ", "Eacute" to "É", "Auml" to "Ä", "Ouml" to "Ö", "Uuml" to "Ü",
+    )
+
+    /** Decodes HTML entities in one pass (so "&amp;lt;" stays "&lt;"); unknown names are left as they are. */
+    fun decodeEntities(s: String): String = if ('&' !in s) s else entity.replace(s) { m ->
+        val v = m.groupValues[1]
+        if (v.startsWith("#")) {
+            val code = if (v[1] == 'x' || v[1] == 'X') v.drop(2).toIntOrNull(16) else v.drop(1).toIntOrNull()
+            code?.takeIf { Character.isValidCodePoint(it) }?.let { String(Character.toChars(it)) } ?: ""
+        } else named[v] ?: m.value
+    }
     private val blankLines = Regex("\\n\\s*\\n+")
 
     fun htmlToText(html: String): String {
         var s = html.replace(comments, "").replace(dropBlocks, " ").replace(unclosedStyle, " ").replace(breaks, "\n").replace(tags, " ")
-        s = s.replace("&nbsp;", " ").replace("&lt;", "<").replace("&gt;", ">").replace("&quot;", "\"")
-            .replace("&#39;", "'").replace("&apos;", "'").replace("&zwnj;", "").replace("&rsquo;", "’")
-            .replace("&lsquo;", "‘").replace("&ldquo;", "“").replace("&rdquo;", "”")
-            .replace("&mdash;", "—").replace("&ndash;", "–").replace("&hellip;", "…")
-        s = numeric.replace(s) { m ->
-            val v = m.groupValues[1]
-            val code = if (v.startsWith("x") || v.startsWith("X")) v.drop(1).toIntOrNull(16) else v.toIntOrNull()
-            code?.takeIf { Character.isValidCodePoint(it) }?.let { String(Character.toChars(it)) } ?: ""
-        }
-        s = s.replace("&amp;", "&")
-        return s.lines().joinToString("\n") { it.replace(spaces, " ").trim() }.replace(blankLines, "\n\n").trim()
+        s = decodeEntities(s)
+        return s.replace(invisible, "").lines().joinToString("\n") { it.replace(spaces, " ").trim() }.replace(blankLines, "\n\n").trim()
     }
 
     /**
@@ -45,7 +63,8 @@ object TextUtil {
 
     /** One line for the list: no quoted replies, no "On ... wrote:" line, whitespace collapsed, at most [max] chars. */
     fun snippet(text: String, max: Int = 180): String {
-        val lines = text.lines().map { it.trim() }
+        // Plain-text parts sometimes carry HTML entities too ("&shy;" filler after the preheader).
+        val lines = decodeEntities(text).replace(invisible, "").lines().map { it.replace(spaces, " ").trim() }
             .filter { it.isNotEmpty() && !it.startsWith(">") }
         val cut = lines.indexOfFirst { (it.startsWith("On ") && it.endsWith("wrote:")) || it == "-- " || it.startsWith("-----Original Message") }
         val kept = if (cut >= 0) lines.take(cut) else lines
