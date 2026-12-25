@@ -33,7 +33,6 @@ import app.onebox.data.FolderRef
 import app.onebox.data.MailItem
 import app.onebox.data.Reply
 import app.onebox.mail.Mail
-import dev.chrisbanes.haze.HazeState
 import kotlinx.coroutines.launch
 
 /** Something the activity was asked to open (a notification tap, a mailto: link). */
@@ -67,7 +66,6 @@ class Nav : ViewModel() {
 @Composable
 fun AppRoot(launch: Launch?, onLaunched: () -> Unit) {
     val nav = viewModel<Nav>()
-    val hz = remember { HazeState() }
     val drawer = rememberDrawerState(DrawerValue.Closed)
     val scope = rememberCoroutineScope()
     val ctx = LocalContext.current
@@ -121,10 +119,10 @@ fun AppRoot(launch: Launch?, onLaunched: () -> Unit) {
         ModalNavigationDrawer(
             drawerState = drawer,
             gesturesEnabled = nav.stack.isEmpty(),
-            scrimColor = Color.Black.copy(alpha = 0.18f),
+            scrimColor = Color.Black.copy(alpha = 0.5f),
             drawerContent = {
                 FolderDrawer(
-                    hz = hz, accounts = accounts, selected = nav.folder,
+                    accounts = accounts, selected = nav.folder,
                     onSelect = { ref -> nav.folder = ref; scope.launch { drawer.close() } },
                     onAddAccount = { scope.launch { drawer.close() }; nav.push(Screen.AddAccount) },
                     onSettings = { scope.launch { drawer.close() }; nav.push(Screen.Settings) },
@@ -132,7 +130,7 @@ fun AppRoot(launch: Launch?, onLaunched: () -> Unit) {
             },
         ) {
             InboxScreen(
-                hz = hz, folder = nav.folder,
+                folder = nav.folder,
                 onMenu = { scope.launch { drawer.open() } },
                 onOpen = { nav.push(Screen.Message(it.key)) },
                 onCompose = { nav.push(Screen.Compose(Draft())) },

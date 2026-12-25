@@ -1,7 +1,10 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
+    <!-- Behind the first frame, in the default accent's page colour, so the app doesn't flash white. -->
+    <color name="launch_background">#EBF2F7</color>
     <style name="Theme.Onebox" parent="android:Theme.Material.Light.NoActionBar">
         <item name="android:windowLightStatusBar">false</item>
+        <item name="android:windowBackground">@color/launch_background</item>
     </style>
     <!-- Themes for the email WebView: a dark one lets WebView darken the mail (algorithmic darkening). -->
     <style name="Theme.Onebox.MailDark" parent="android:Theme.Material.NoActionBar">

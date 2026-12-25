@@ -34,6 +34,20 @@ jobs:
       - uses: gradle/actions/setup-gradle@v4
       - name: Unit tests
         run: ./gradlew testDebugUnitTest -PbuildNumber=${{ github.run_number }}
+      - name: Pictures of each screen (drawn by ScreensTest with made-up mail)
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: screens
+          path: app/build/screens
+          if-no-files-found: ignore
+          retention-days: 14
+      - name: Print the pictures into the log too (branches only)
+        if: always() && env.CAN_SIGN != 'true'
+        continue-on-error: true
+        run: |
+          pip install --quiet pillow
+          python3 tools/log_pictures.py app/build/screens
       - name: Compile check (branch builds are not signed)
         if: env.CAN_SIGN != 'true'
         run: ./gradlew assembleDebug -PbuildNumber=${{ github.run_number }}

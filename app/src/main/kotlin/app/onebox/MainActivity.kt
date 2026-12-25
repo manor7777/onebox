@@ -28,6 +28,7 @@ class MainActivity : ComponentActivity() {
             val text = crash.readText(); crash.delete()
             setContentView(android.widget.ScrollView(this).apply {
                 setPadding(32, 96, 32, 32)
+                setBackgroundColor(android.graphics.Color.WHITE) // the window behind is dark at night, the text isn't light
                 addView(android.widget.TextView(context).apply {
                     this.text = "Onebox crashed last time. Long-press to copy this and send it over. Relaunch the app to try again.\n\n$text"
                     setTextIsSelectable(true); textSize = 11f
@@ -40,8 +41,10 @@ class MainActivity : ComponentActivity() {
         if (savedInstanceState == null) handle(intent)
         setContent {
             val theme by Mail.prefs.theme.collectAsStateWithLifecycle()
+            val accent by Mail.prefs.accent.collectAsStateWithLifecycle()
+            val corners by Mail.prefs.corners.collectAsStateWithLifecycle()
             val pending by launch.collectAsStateWithLifecycle()
-            OneboxTheme(mode = theme) {
+            OneboxTheme(accent, theme, corners) {
                 AppRoot(pending) { launch.value = null }
             }
         }
