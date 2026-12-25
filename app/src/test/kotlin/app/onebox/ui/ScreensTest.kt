@@ -132,7 +132,7 @@ class ScreensTest {
     }
 
     @Test fun aPulledRefreshSaysHowItWent() {
-        draw("pull") { PullPage({ "3 new" }) { LazyColumn(Modifier.fillMaxSize()) { items(40) { Text("Row $it", Modifier.padding(16.dp)) } } } }
+        draw("pull-plain") { PullPage({ "3 new" }) { LazyColumn(Modifier.fillMaxSize()) { items(40) { Text("Row $it", Modifier.padding(16.dp)) } } } }
         rule.mainClock.autoAdvance = false
         val row = rule.onNodeWithText("Row 3")
         row.performTouchInput { down(center) }
