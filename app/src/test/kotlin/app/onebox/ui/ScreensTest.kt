@@ -4,10 +4,15 @@ import android.graphics.Bitmap
 import android.graphics.Canvas
 import androidx.activity.ComponentActivity
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.material3.LocalContentColor
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.test.assertIsDisplayed
@@ -123,6 +128,21 @@ class ScreensTest {
         save("pull")
         drag(14, -20) // back up again: letting go refreshes nothing
         row.performTouchInput { up() }
+        rule.onNodeWithText("ONEBOX").assertDoesNotExist()
+    }
+
+    @Test fun aPulledRefreshSaysHowItWent() {
+        draw("pull") { PullPage({ "3 new" }) { LazyColumn(Modifier.fillMaxSize()) { items(40) { Text("Row $it", Modifier.padding(16.dp)) } } } }
+        rule.mainClock.autoAdvance = false
+        val row = rule.onNodeWithText("Row 3")
+        row.performTouchInput { down(center) }
+        repeat(14) { row.performTouchInput { moveBy(Offset(0f, 20.dp.toPx())) }; rule.mainClock.advanceTimeBy(32) }
+        row.performTouchInput { up() }
+        rule.mainClock.advanceTimeBy(500)
+        rule.onNodeWithText("REFRESHING").assertIsDisplayed(); save("pull-refreshing")
+        rule.mainClock.advanceTimeBy(600)
+        rule.onNodeWithText("3 NEW").assertIsDisplayed(); save("pull-done")
+        rule.mainClock.advanceTimeBy(4000)
         rule.onNodeWithText("ONEBOX").assertDoesNotExist()
     }
 

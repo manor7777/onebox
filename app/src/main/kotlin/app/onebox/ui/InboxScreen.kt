@@ -81,7 +81,7 @@ fun InboxScreen(
     LaunchedEffect(folder) { if (folder != null) Mail.loadFolder(folder) }
 
     Column(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background)) {
-        PullPage(onRefresh = { if (folder == null) Mail.refreshAll() else Mail.loadFolder(folder) }, modifier = Modifier.weight(1f).statusBarsPadding()) {
+        PullPage(onRefresh = { Mail.pull(folder) }, modifier = Modifier.weight(1f)) {
             Column(Modifier.fillMaxSize()) {
                 PageHeader(folder?.label ?: "Inbox", leading = { SquareButton(Icons.Outlined.Menu, "Folders", onClick = onMenu) })
                 // Whose folder this is.

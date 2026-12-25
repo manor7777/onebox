@@ -60,6 +60,13 @@ data class MailItem(
 
     companion object {
         fun keyOf(accountId: String, folder: String, uid: Long) = "$accountId\u0001$folder\u0001$uid"
+
+        /** Unread mail in [after] that arrived later than anything [before] had from the same folder. (Older mail can slide into a list as others leave it.) */
+        fun newSince(before: List<MailItem>, after: List<MailItem>): Int {
+            val top = before.groupBy { it.accountId to it.folder }.mapValues { (_, l) -> l.maxOf { it.uid } }
+            return after.count { !it.seen && it.uid > (top[it.accountId to it.folder] ?: 0L) }
+        }
+
         fun parseKey(key: String): Triple<String, String, Long>? {
             val p = key.split('\u0001')
             if (p.size != 3) return null

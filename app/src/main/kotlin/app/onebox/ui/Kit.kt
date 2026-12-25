@@ -1,6 +1,12 @@
 package app.onebox.ui
 
+import android.view.HapticFeedbackConstants
 import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.RepeatMode
+import androidx.compose.animation.core.animateFloat
+import androidx.compose.animation.core.infiniteRepeatable
+import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
@@ -23,12 +29,19 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.composed
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.clipToBounds
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.platform.LocalView
+import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -195,37 +208,85 @@ fun PlainDialog(title: String, onClose: () -> Unit, buttons: @Composable () -> U
     titleContentColor = MaterialTheme.colorScheme.onSurface, textContentColor = MaterialTheme.colorScheme.onSurfaceVariant,
 )
 
-private val PullHeight = 80.dp
+/** How far down the page rests while it refreshes, and the height of the panel above it. */
+private val PullRest = 96.dp
+private val PullPanelHeight = 88.dp
 
 /**
- * Pull to refresh, as in Foyer: the whole page moves down with your finger and uncovers the wordmark and what letting go will do.
- * It rests there only for a refresh you asked for, so one that happens by itself never moves the page.
+ * Pull to refresh, as in Foyer: the whole page moves down with your finger and uncovers the wordmark, which opens up as you pull,
+ * a line that fills, and what letting go will do. After a refresh it says how it went ([onRefresh]'s answer, or null to say
+ * nothing) and the page springs back. A refresh that happens by itself never moves the page. Takes care of the status bar's space.
  */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun PullPage(onRefresh: suspend () -> Unit, modifier: Modifier = Modifier, content: @Composable () -> Unit) {
+fun PullPage(onRefresh: suspend () -> String?, modifier: Modifier = Modifier, content: @Composable () -> Unit) {
     val scope = rememberCoroutineScope()
+    val view = LocalView.current
     val pull = rememberPullToRefreshState()
     var running by remember { mutableStateOf(false) }
+    var result by remember { mutableStateOf<String?>(null) }
     val shown by remember { derivedStateOf { pull.distanceFraction > 0f } }
     val past by remember { derivedStateOf { pull.distanceFraction >= 1f } }
+    LaunchedEffect(past) { if (past && !running && result == null) view.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK) }
+    LaunchedEffect(shown) { if (!shown) result = null }
+    val bar = Color(LocalPalette.current.bar)
+    val top = WindowInsets.statusBars.asPaddingValues().calculateTopPadding()
     PullToRefreshBox(
-        isRefreshing = running, state = pull, modifier = modifier.clipToBounds(),
+        isRefreshing = running, state = pull,
+        modifier = modifier.clipToBounds().drawBehind {
+            val f = pull.distanceFraction
+            if (f > 0f) drawRect(bar, size = Size(size.width, top.toPx() + f * PullRest.toPx()), alpha = (f * 4f).coerceAtMost(1f))
+        },
         onRefresh = {
-            running = true
-            // A moment at least, so a refresh that ends at once doesn't flicker.
-            scope.launch { try { onRefresh(); delay(300) } finally { running = false } }
+            running = true; result = null
+            view.performHapticFeedback(HapticFeedbackConstants.CONFIRM)
+            scope.launch {
+                try {
+                    val least = launch { delay(800) } // so it can be read even when the answer comes at once
+                    val said = onRefresh()
+                    least.join()
+                    result = said
+                    if (said != null) delay(1000)
+                } finally { running = false }
+            }
         },
         indicator = {
-            if (shown) Column(
-                Modifier.align(Alignment.TopCenter).fillMaxWidth().height(PullHeight).graphicsLayer { translationY = (pull.distanceFraction - 1f) * PullHeight.toPx() },
-                horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(6.dp, Alignment.CenterVertically),
-            ) {
-                Text("ONEBOX", style = MaterialTheme.typography.titleLarge.copy(letterSpacing = 8.sp, fontWeight = androidx.compose.ui.text.font.FontWeight.Light))
-                Eyebrow(if (running) "Refreshing" else if (past) "Release" else "Pull to refresh")
+            if (shown) Box(Modifier.align(Alignment.TopCenter).padding(top = top).clipToBounds()) {
+                PullPanel(
+                    { pull.distanceFraction }, running && result == null, result ?: if (running) "Refreshing" else if (past) "Release" else "Pull to refresh",
+                    Modifier.graphicsLayer { translationY = pull.distanceFraction * PullRest.toPx() - PullPanelHeight.toPx() },
+                )
             }
         },
     ) {
-        Box(Modifier.fillMaxSize().graphicsLayer { translationY = pull.distanceFraction * PullHeight.toPx() }) { content() }
+        Box(Modifier.fillMaxSize().graphicsLayer { translationY = pull.distanceFraction * PullRest.toPx() }.padding(top = top)) { content() }
+    }
+}
+
+@Composable
+private fun PullPanel(fraction: () -> Float, sweeping: Boolean, says: String, modifier: Modifier) {
+    val t = fraction().coerceIn(0f, 1f)
+    val accent = MaterialTheme.colorScheme.primary
+    val track = MaterialTheme.colorScheme.outlineVariant
+    Column(
+        modifier.fillMaxWidth().height(PullPanelHeight),
+        horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(7.dp, Alignment.CenterVertically),
+    ) {
+        Text(
+            "ONEBOX", Modifier.graphicsLayer { alpha = 0.35f + 0.65f * t }, maxLines = 1,
+            style = MaterialTheme.typography.titleLarge.copy(letterSpacing = (4f + 10f * t).sp, fontWeight = FontWeight.Light),
+        )
+        Eyebrow(says, Modifier.semantics { liveRegion = LiveRegionMode.Polite })
+        // Fills as you pull; while refreshing, a short piece runs from end to end. (Android's "remove animations" stills it.)
+        val x = if (sweeping) rememberInfiniteTransition(label = "pull").animateFloat(
+            0f, 1f, infiniteRepeatable(tween(900, easing = FastOutSlowInEasing), RepeatMode.Reverse), label = "sweep",
+        ) else null
+        Box(
+            Modifier.size(140.dp, 2.dp).drawBehind {
+                drawRect(track)
+                val w = if (x != null) size.width * 0.4f else size.width * t
+                drawRect(accent, Offset(if (x != null) (size.width - w) * x.value else 0f, 0f), Size(w, size.height))
+            },
+        )
     }
 }

@@ -168,4 +168,14 @@ class LogicTest {
         assertEquals("Fish & chips £5 é", TextUtil.htmlToText("<p>Fish &amp; chips &pound;5 &#xE9;&shy;</p>"))
         assertEquals("a &lt; b &unknown;", TextUtil.decodeEntities("a &amp;lt; b &unknown;"))
     }
+
+    @Test fun newMailIsCountedPerFolder() {
+        fun m(account: String, uid: Long, seen: Boolean = false) =
+            MailItem(account, "INBOX", uid, "A", "a@example.com", subject = "s", date = 0, seen = seen)
+        val before = listOf(m("a", 10), m("b", 500))
+        assertEquals(0, MailItem.newSince(before, before))
+        // One new for a; b's older mail slid into the list, and its newest is already read.
+        assertEquals(1, MailItem.newSince(before, before + m("a", 11) + m("b", 499) + m("b", 501, seen = true)))
+        assertEquals(1, MailItem.newSince(emptyList(), listOf(m("a", 1))))
+    }
 }

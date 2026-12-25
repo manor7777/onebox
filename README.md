@@ -88,7 +88,7 @@ Emails are darkened in dark mode, with *Original colours* to see one as sent. Re
 <td valign="top">
 
 ### 🎨 House style
-Matte surfaces, hairlines and spaced capitals, faintly tinted by one accent. Pick from 13 accents or follow your wallpaper, square or soft corners, and light, dark or black. Mail shows *Grouped* or as *Cards* in four row sizes (*Comfortable*, *Default*, *Compact*, *Minimal*) with a live preview. Pull the page down to refresh.
+Matte surfaces, hairlines and spaced capitals, faintly tinted by one accent. Pick from 13 accents or follow your wallpaper, square or soft corners, and light, dark or black. Mail shows *Grouped* or as *Cards* in four row sizes (*Comfortable*, *Default*, *Compact*, *Minimal*) with a live preview. Pull the page down to refresh, as in Foyer: it uncovers the wordmark and then says how many are new.
 
 </td>
 </tr>
