@@ -4,11 +4,9 @@ import android.annotation.SuppressLint
 import android.webkit.WebResourceRequest
 import android.webkit.WebView
 import android.webkit.WebViewClient
-import androidx.compose.foundation.background
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.FormatBold
 import androidx.compose.material.icons.outlined.FormatClear
@@ -22,7 +20,7 @@ import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
@@ -63,11 +61,11 @@ class EditorState {
 @SuppressLint("SetJavaScriptEnabled")
 @Composable
 fun RichEditor(state: EditorState, initialHtml: String, modifier: Modifier = Modifier) {
-    val dark = isDarkGlass()
-    val textColor = String.format("#%06X", MaterialTheme.colorScheme.onSurface.toArgb() and 0xFFFFFF)
-    val pane = if (dark) androidx.compose.ui.graphics.Color.White.copy(alpha = 0.07f) else androidx.compose.ui.graphics.Color.White.copy(alpha = 0.62f)
+    fun hex(c: androidx.compose.ui.graphics.Color) = String.format("#%06X", c.toArgb() and 0xFFFFFF)
+    val textColor = hex(MaterialTheme.colorScheme.onSurface)
+    val linkColor = hex(MaterialTheme.colorScheme.primary)
     AndroidView(
-        modifier = modifier.clip(RoundedCornerShape(20.dp)).background(pane),
+        modifier = modifier.clipToBounds(),
         factory = { ctx ->
             WebView(ctx).apply {
                 settings.javaScriptEnabled = true
@@ -81,7 +79,7 @@ fun RichEditor(state: EditorState, initialHtml: String, modifier: Modifier = Mod
                 val page = "<!DOCTYPE html><html><head><meta name=\"viewport\" content=\"width=device-width, initial-scale=1\">" +
                     "<meta http-equiv=\"Content-Security-Policy\" content=\"default-src 'none'; style-src 'unsafe-inline'; img-src data:\">" +
                     "<style>html,body{margin:0;background:transparent}body{padding:14px;font:16px/1.45 sans-serif;color:$textColor;word-wrap:break-word}" +
-                    "#e{min-height:280px;outline:none}a{color:#4a8cf7}ul,ol{margin:4px 0;padding-left:24px}</style></head>" +
+                    "#e{min-height:280px;outline:none}a{color:$linkColor}ul,ol{margin:4px 0;padding-left:24px}</style></head>" +
                     "<body><div id=\"e\" contenteditable=\"true\">$initialHtml</div></body></html>"
                 loadDataWithBaseURL(null, page, "text/html", "utf-8", null)
                 state.web = this
@@ -96,8 +94,7 @@ fun RichEditor(state: EditorState, initialHtml: String, modifier: Modifier = Mod
 fun EditorToolbar(state: EditorState) {
     var linkDialog by remember { mutableStateOf(false) }
     Row(
-        Modifier.fillMaxWidth().clip(RoundedCornerShape(16.dp)).background(MaterialTheme.colorScheme.onSurface.copy(alpha = 0.06f))
-            .horizontalScroll(rememberScrollState()).padding(horizontal = 4.dp),
+        Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(horizontal = 4.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         @Composable fun b(icon: androidx.compose.ui.graphics.vector.ImageVector, label: String, onClick: () -> Unit) =
@@ -113,17 +110,14 @@ fun EditorToolbar(state: EditorState) {
     }
     if (linkDialog) {
         var url by remember { mutableStateOf("") }
-        AlertDialog(
-            onDismissRequest = { linkDialog = false },
-            title = { Text("Add a link") },
-            text = {
-                OutlinedTextField(
-                    url, { url = it }, singleLine = true, placeholder = { Text("example.com") },
-                    keyboardOptions = androidx.compose.foundation.text.KeyboardOptions(keyboardType = androidx.compose.ui.text.input.KeyboardType.Uri, autoCorrectEnabled = false),
-                )
-            },
-            confirmButton = { TextButton(onClick = { linkDialog = false; state.link(url) }) { Text("Add") } },
-            dismissButton = { TextButton(onClick = { linkDialog = false }) { Text("Cancel") } },
-        )
+        PlainDialog(
+            "Add a link", { linkDialog = false },
+            buttons = { LineButton("Cancel") { linkDialog = false }; SolidButton("Add") { linkDialog = false; state.link(url) } },
+        ) {
+            OutlinedTextField(
+                url, { url = it }, singleLine = true, placeholder = { Text("example.com") }, shape = MaterialTheme.shapes.small,
+                keyboardOptions = androidx.compose.foundation.text.KeyboardOptions(keyboardType = androidx.compose.ui.text.input.KeyboardType.Uri, autoCorrectEnabled = false),
+            )
+        }
     }
 }

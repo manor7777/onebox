@@ -3,14 +3,15 @@ package app.onebox.ui
 import androidx.compose.animation.animateContentSize
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
-import androidx.compose.ui.semantics.role
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.selection.toggleable
+import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Star
 import androidx.compose.material.icons.outlined.Archive
@@ -22,15 +23,9 @@ import androidx.compose.material.icons.outlined.FilterList
 import androidx.compose.material.icons.outlined.Menu
 import androidx.compose.material.icons.outlined.PersonAdd
 import androidx.compose.material3.*
-import androidx.compose.material3.pulltorefresh.PullToRefreshBox
-import androidx.compose.material3.pulltorefresh.PullToRefreshDefaults
-import androidx.compose.material3.pulltorefresh.rememberPullToRefreshState
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
-import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.draw.drawBehind
-import androidx.compose.ui.graphics.drawscope.clipRect
-import androidx.compose.ui.unit.coerceAtMost
 import kotlin.math.roundToInt
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.layout.onSizeChanged
@@ -48,15 +43,12 @@ import app.onebox.data.MailItem
 import app.onebox.data.PushStatus
 import app.onebox.data.TextUtil
 import app.onebox.mail.Mail
-import dev.chrisbanes.haze.HazeState
-import dev.chrisbanes.haze.haze
 import kotlinx.coroutines.launch
 
 /** The main screen: the unified inbox (every account's INBOX, newest first), or a folder picked in the drawer. */
-@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun InboxScreen(
-    hz: HazeState, folder: FolderRef?,
+    folder: FolderRef?,
     onMenu: () -> Unit, onOpen: (MailItem) -> Unit, onCompose: () -> Unit, onAddAccount: () -> Unit,
 ) {
     val accounts by Mail.accounts.collectAsStateWithLifecycle()
@@ -88,46 +80,34 @@ fun InboxScreen(
 
     LaunchedEffect(folder) { if (folder != null) Mail.loadFolder(folder) }
 
-    Box(Modifier.fillMaxSize()) {
-        GlassHeaderPage(
-            hz,
-            header = {
-                PageHeaderRow(
-                    title = folder?.let { f -> if (multi && !f.isUnifiedSpam) "${f.label} · ${byId[f.accountId]?.tag.orEmpty()}" else f.label } ?: "Inbox",
-                    modifier = Modifier.padding(horizontal = 12.dp),
-                    leading = { GlassIconButton(hz, Icons.Outlined.Menu, "Folders", Modifier.padding(end = 12.dp), onClick = onMenu) },
-                )
+    Column(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background)) {
+        PullPage(onRefresh = { Mail.pull(folder) }, modifier = Modifier.weight(1f)) {
+            Column(Modifier.fillMaxSize()) {
+                PageHeader(folder?.label ?: "Inbox", leading = { SquareButton(Icons.Outlined.Menu, "Folders", onClick = onMenu) })
+                // Whose folder this is.
+                if (folder != null && multi && !folder.isUnifiedSpam) byId[folder.accountId]?.let { a ->
+                    AccountTag(a, Modifier.padding(start = Gutter, end = Gutter, bottom = 8.dp))
+                }
                 // Say so when an account isn't receiving push right now.
                 val trouble = accounts.mapNotNull { a -> (status[a.id] as? PushStatus.Error)?.let { a to it } }
-                if (folder == null && trouble.isNotEmpty()) {
-                    Text(
-                        "Reconnecting ${trouble.joinToString { it.first.tag }}: ${trouble.first().second.message}",
-                        Modifier.padding(horizontal = 20.dp, vertical = 2.dp), style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.error, maxLines = 2, overflow = TextOverflow.Ellipsis,
-                    )
-                }
-            },
-        ) { headerH ->
-            val ptr = rememberPullToRefreshState()
-            PullToRefreshBox(
-                isRefreshing = busy,
-                onRefresh = { scope.launch { if (folder == null) Mail.refreshAll() else Mail.loadFolder(folder) } },
-                state = ptr,
-                modifier = Modifier.fillMaxSize().haze(hz).glassBackdrop(),
-                indicator = {
-                    PullToRefreshDefaults.Indicator(state = ptr, isRefreshing = busy, modifier = Modifier.align(Alignment.TopCenter).padding(top = headerH))
-                },
-            ) {
+                if (folder == null && trouble.isNotEmpty()) Text(
+                    "Reconnecting ${trouble.joinToString { it.first.tag }}: ${trouble.first().second.message}",
+                    Modifier.padding(start = Gutter, end = Gutter, bottom = 8.dp), style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.error, maxLines = 2, overflow = TextOverflow.Ellipsis,
+                )
+                // The line always has its place, so the list doesn't shift when it shows.
+                Box(Modifier.fillMaxWidth().height(2.dp)) { if (busy) LoadingLine() }
                 LazyColumn(
-                    Modifier.fillMaxSize(),
+                    Modifier.weight(1f).fillMaxWidth(),
                     contentPadding = PaddingValues(
-                        start = if (grouped) 14.dp else 12.dp, end = if (grouped) 14.dp else 12.dp, top = headerH + ScrimFade + 6.dp,
-                        bottom = 112.dp + WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding(),
+                        start = if (grouped) 0.dp else Gutter, end = if (grouped) 0.dp else Gutter, top = 6.dp,
+                        // With no account there is no docked bar to keep the list off the gesture area.
+                        bottom = 20.dp + if (accounts.isEmpty()) WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding() else 0.dp,
                     ),
                     verticalArrangement = Arrangement.spacedBy(if (grouped) 0.dp else density.gap),
                 ) {
                     when {
-                        accounts.isEmpty() -> item { Welcome(hz, onAddAccount) }
+                        accounts.isEmpty() -> item { Welcome(onAddAccount) }
                         items.isEmpty() -> item {
                             Text(
                                 when {
@@ -136,12 +116,11 @@ fun InboxScreen(
                                     folder == null -> "Your inbox is empty."
                                     else -> "Nothing in this folder."
                                 },
-                                Modifier.fillMaxWidth().padding(top = 64.dp), color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                textAlign = androidx.compose.ui.text.style.TextAlign.Center,
+                                Modifier.padding(horizontal = if (grouped) Gutter else 0.dp, vertical = 24.dp), color = MaterialTheme.colorScheme.onSurfaceVariant,
                             )
                         }
                         grouped -> {
-                            // Apple Mail-style: a heading per day, then that day's mail on one glass sheet.
+                            // A heading per day, then that day's mail as flat rows with hairlines between.
                             val inInbox = folder == null || folder.fullName.equals("INBOX", true)
                             val showAccount = multi && (folder == null || folder.isUnifiedSpam)
                             val sections = items.groupBy { TextUtil.dayLabel(it.date) }
@@ -149,66 +128,52 @@ fun InboxScreen(
                                 item(key = "day:$label") { DayHeading(label, first = si == 0) }
                                 list.forEachIndexed { i, m ->
                                     item(key = m.key) {
-                                        val shape = sheetShape(first = i == 0, last = i == list.lastIndex, density.corner)
-                                        SwipeActions(m, inInbox, swipeLeft, swipeRight, shape = shape, extend = 0.dp) {
-                                            ListRow(m, byId[m.accountId], showAccount, density, shape, divider = i > 0) { onOpen(m) }
+                                        SwipeActions(m, inInbox, swipeLeft, swipeRight, androidx.compose.ui.graphics.RectangleShape) {
+                                            ListRow(m, byId[m.accountId], showAccount, density, divider = i > 0) { onOpen(m) }
                                         }
                                     }
                                 }
                             }
                         }
                         else -> items(items, key = { it.key }) { m ->
-                            val acct = byId[m.accountId]
-                            val shape = RoundedCornerShape(density.corner)
-                            SwipeActions(m, inInbox = folder == null || folder.fullName.equals("INBOX", true), left = swipeLeft, right = swipeRight, shape = shape, extend = density.corner) {
-                                MailRow(m, acct, showAccount = multi && (folder == null || folder.isUnifiedSpam), d = density) { onOpen(m) }
+                            SwipeActions(m, inInbox = folder == null || folder.fullName.equals("INBOX", true), left = swipeLeft, right = swipeRight, shape = MaterialTheme.shapes.medium) {
+                                MailRow(m, byId[m.accountId], showAccount = multi && (folder == null || folder.isUnifiedSpam), d = density) { onOpen(m) }
                             }
                         }
                     }
                 }
             }
         }
-        if (accounts.isNotEmpty()) UnreadFilterButton(
-            hz, active = unreadOnly, count = unreadCount,
-            modifier = Modifier.align(Alignment.BottomStart).navigationBarsPadding().padding(start = 20.dp, bottom = 20.dp),
-            onClick = { unreadOnly = !unreadOnly },
-        )
-        if (accounts.isNotEmpty()) GlassPillButton(
-            hz, Icons.Outlined.Edit, "Compose",
-            Modifier.align(Alignment.BottomEnd).navigationBarsPadding().padding(end = 20.dp, bottom = 20.dp).heightIn(min = 56.dp),
-            onClick = onCompose,
-        )
+        if (accounts.isNotEmpty()) DockedBar {
+            UnreadFilterButton(active = unreadOnly, count = unreadCount) { unreadOnly = !unreadOnly }
+            Spacer(Modifier.weight(1f))
+            SolidButton("Compose", icon = Icons.Outlined.Edit, onClick = onCompose)
+        }
     }
 }
 
 /**
- * The unread filter, after iOS Mail's filter button but in Onebox's glass: off, a round glass button with the filter
- * icon; on, it grows into a pill tinted in the accent colour that says what is filtered ("Unread · 4"). Tap to toggle.
+ * The unread filter, after iOS Mail's filter button: off, a square button with the filter icon; on, it takes the accent
+ * and says what is filtered ("Unread · 4"). Tap to toggle.
  */
 @Composable
-private fun UnreadFilterButton(hz: HazeState, active: Boolean, count: Int, modifier: Modifier = Modifier, onClick: () -> Unit) {
-    val accent = MaterialTheme.colorScheme.primary
-    val tint by androidx.compose.animation.animateColorAsState(if (active) accent else MaterialTheme.colorScheme.onSurface, label = "filterTint")
-    val fill by androidx.compose.animation.animateColorAsState(if (active) accent.copy(alpha = 0.20f) else Color.Transparent, label = "filterFill")
+private fun UnreadFilterButton(active: Boolean, count: Int, onClick: () -> Unit) {
+    val c = MaterialTheme.colorScheme
+    val shape = MaterialTheme.shapes.small
+    val tint = if (active) c.primary else c.onSurface
     val view = androidx.compose.ui.platform.LocalView.current
     Row(
-        modifier.heightIn(min = 56.dp).widthIn(min = 56.dp).glass(hz).background(fill, CircleShape)
-            .then(if (active) Modifier.accentRim(accent) else Modifier)
-            .tap { view.performHapticFeedback(android.view.HapticFeedbackConstants.CONTEXT_CLICK); onClick() }
-            .semantics { role = androidx.compose.ui.semantics.Role.Switch; stateDescription = if (active) "Showing unread only" else "Showing all mail" }
-            .animateContentSize(androidx.compose.animation.core.spring(dampingRatio = 0.8f, stiffness = 500f))
-            .padding(horizontal = 16.dp),
+        Modifier.heightIn(min = 44.dp).widthIn(min = 44.dp).clip(shape).background(c.surfaceContainerHigh).border(1.dp, if (active) c.primary else c.outline, shape)
+            .toggleable(active, role = androidx.compose.ui.semantics.Role.Switch) { view.performHapticFeedback(android.view.HapticFeedbackConstants.CONTEXT_CLICK); onClick() }
+            .semantics { stateDescription = if (active) "Showing unread only" else "Showing all mail" }
+            .animateContentSize()
+            .padding(horizontal = 12.dp),
         verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.Center,
     ) {
-        Icon(Icons.Outlined.FilterList, if (active) null else "Show unread only", Modifier.size(22.dp), tint = tint)
-        if (active) Text(
-            if (count > 0) "Unread · $count" else "Unread", Modifier.padding(start = 8.dp),
-            fontWeight = FontWeight.SemiBold, style = MaterialTheme.typography.labelLarge, color = tint,
-        )
+        Icon(Icons.Outlined.FilterList, if (active) null else "Show unread only", Modifier.size(20.dp), tint = tint)
+        if (active) Text(if (count > 0) "Unread · $count" else "Unread", Modifier.padding(start = 8.dp), style = MaterialTheme.typography.labelLarge, color = tint)
     }
 }
-
-private fun Modifier.accentRim(c: Color) = this.border(1.5.dp, c.copy(alpha = 0.7f), CircleShape)
 
 /**
  * Swipe actions (chosen in Settings), Gmail-style and deliberately hard to trigger by accident: the row must be dragged
@@ -218,7 +183,7 @@ private fun Modifier.accentRim(c: Color) = this.border(1.5.dp, c.copy(alpha = 0.
 @Composable
 private fun SwipeActions(
     m: MailItem, inInbox: Boolean, left: String, right: String,
-    shape: androidx.compose.ui.graphics.Shape, extend: androidx.compose.ui.unit.Dp, content: @Composable () -> Unit,
+    shape: androidx.compose.ui.graphics.Shape, content: @Composable () -> Unit,
 ) {
     val scope = rememberCoroutineScope()
     val view = androidx.compose.ui.platform.LocalView.current
@@ -258,27 +223,20 @@ private fun SwipeActions(
             val bg = when {
                 !armed -> cs.surfaceContainerHighest
                 action == "delete" -> cs.errorContainer
-                else -> cs.primaryContainer
+                else -> cs.primary
             }
             val fg = when {
                 !armed -> cs.onSurfaceVariant
                 action == "delete" -> cs.onErrorContainer
-                else -> cs.onPrimaryContainer
+                else -> cs.onPrimary
             }
             val scale by androidx.compose.animation.core.animateFloatAsState(if (armed) 1.2f else 0.9f, label = "swipeIcon")
             Row(
-                Modifier.matchParentSize()
-                    // Only the strip the row has uncovered: the glass row is see-through, so colour under it would show.
-                    .drawWithContent {
-                        val w = kotlin.math.abs(drag) + extend.toPx()
-                        val left = if (goingRight) 0f else size.width - w
-                        clipRect(left = left, right = left + w) { this@drawWithContent.drawContent() }
-                    }
-                    .clip(shape).background(bg).padding(horizontal = 24.dp),
+                Modifier.matchParentSize().clip(shape).background(bg).padding(horizontal = 24.dp),
                 horizontalArrangement = if (goingRight) Arrangement.Start else Arrangement.End, verticalAlignment = Alignment.CenterVertically,
             ) {
                 Icon(icon, null, Modifier.graphicsLayer { scaleX = scale; scaleY = scale }, tint = fg)
-                Text(label, Modifier.padding(start = 10.dp), color = fg, fontWeight = FontWeight.SemiBold)
+                Text(label, Modifier.padding(start = 10.dp), color = fg, style = MaterialTheme.typography.labelLarge)
             }
         }
         Box(
@@ -315,218 +273,178 @@ private fun SwipeActions(
 /** How far (share of the row's width) a swipe must go before letting go acts. */
 private const val SWIPE_TRIGGER = 0.4f
 
-/** A sender's colour for the avatar, stable per address. */
-fun avatarColor(addr: String): Color = Color.hsl(((addr.lowercase().hashCode() and 0x7fffffff) % 360).toFloat(), 0.45f, 0.52f)
-
+/** The sender's initial on a flat tile. */
 @Composable
-fun Avatar(name: String, addr: String, size: androidx.compose.ui.unit.Dp = 40.dp) {
-    Box(Modifier.size(size).clip(CircleShape).background(avatarColor(addr.ifBlank { name })), contentAlignment = Alignment.Center) {
-        Text(TextUtil.initial(name), color = Color.White, fontWeight = FontWeight.SemiBold, style = MaterialTheme.typography.titleMedium)
+fun Avatar(name: String, size: androidx.compose.ui.unit.Dp = 40.dp) {
+    Box(Modifier.size(size).panel(MaterialTheme.colorScheme.surfaceContainerHighest), contentAlignment = Alignment.Center) {
+        Text(TextUtil.initial(name), color = MaterialTheme.colorScheme.onSurfaceVariant, style = MaterialTheme.typography.titleMedium)
     }
 }
 
-/** The account a message belongs to: a small pill in the account's colour. */
+/** The account a message belongs to: a small flat label with a dot in the account's colour. */
 @Composable
 fun AccountTag(a: Account, modifier: Modifier = Modifier) {
-    val c = Color(a.color)
     Row(
-        modifier.clip(CircleShape).background(c.copy(alpha = 0.16f)).padding(horizontal = 8.dp, vertical = 2.dp),
+        modifier.panel(MaterialTheme.colorScheme.surfaceContainerHigh).padding(horizontal = 7.dp, vertical = 2.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        Box(Modifier.size(6.dp).clip(CircleShape).background(c))
-        Text(
-            a.tag, Modifier.padding(start = 5.dp).widthIn(max = 96.dp), style = MaterialTheme.typography.labelSmall,
-            fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis, color = MaterialTheme.colorScheme.onSurface,
-        )
+        Box(Modifier.size(6.dp).clip(CircleShape).background(Color(a.color)))
+        Text(a.tag, Modifier.padding(start = 6.dp).widthIn(max = 96.dp), style = MaterialTheme.typography.labelSmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
     }
 }
 
-/** A day's heading above its sheet, in the small, quiet style of iOS section headers. */
+/** A day's heading above its mail. */
 @Composable
-fun DayHeading(label: String, first: Boolean) {
-    Text(
-        label, Modifier.padding(start = 6.dp, top = if (first) 2.dp else 20.dp, bottom = 8.dp),
-        style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold, color = MaterialTheme.colorScheme.onSurfaceVariant,
-    )
-}
+fun DayHeading(label: String, first: Boolean) = Eyebrow(label, Modifier.padding(start = Gutter, end = Gutter, top = if (first) 8.dp else 26.dp, bottom = 8.dp))
 
-/** One row's piece of a day's sheet: only the first row has top corners and only the last has bottom ones. */
-fun sheetShape(first: Boolean, last: Boolean, corner: androidx.compose.ui.unit.Dp) = RoundedCornerShape(
-    topStart = if (first) corner else 0.dp, topEnd = if (first) corner else 0.dp,
-    bottomStart = if (last) corner else 0.dp, bottomEnd = if (last) corner else 0.dp,
-)
+@Composable
+private fun UnreadDot(size: androidx.compose.ui.unit.Dp, modifier: Modifier = Modifier) =
+    Box(modifier.size(size).clip(CircleShape).background(MaterialTheme.colorScheme.primary).semantics { contentDescription = "Unread" })
+
+@Composable
+private fun Starred() = Icon(Icons.Filled.Star, "Starred", Modifier.padding(start = 6.dp).size(14.dp), tint = MaterialTheme.colorScheme.primary)
 
 /**
- * A message in the grouped list (the default): no card of its own, just a row on the day's glass sheet with a hairline
- * between rows. Unread mail gets a blue dot in the left margin, a bold sender and an accent-coloured time; read mail is
- * plain. With several accounts, the account shows as a small coloured dot and its name next to the time, nothing louder.
+ * A message in the grouped list (the default): a flat row, edge to edge, with a hairline above it. Unread mail gets an accent
+ * dot in the left margin, a bolder sender and an accent time; read mail is plain. With several accounts, the account shows
+ * as a small coloured dot and its name next to the time, nothing louder.
  */
 @Composable
-fun ListRow(
-    m: MailItem, account: Account?, showAccount: Boolean, d: RowDensity,
-    shape: androidx.compose.ui.graphics.Shape, divider: Boolean, onClick: () -> Unit,
-) {
+fun ListRow(m: MailItem, account: Account?, showAccount: Boolean, d: RowDensity, divider: Boolean, onClick: () -> Unit) {
     val unread = !m.seen
     val cs = MaterialTheme.colorScheme
-    val dark = isDarkGlass()
-    val sheet = if (dark) Color.White.copy(alpha = 0.065f) else Color.White.copy(alpha = 0.72f)
-    val hair = cs.onSurface.copy(alpha = if (dark) 0.12f else 0.10f)
     val main = cs.onSurface
     val sub = cs.onSurfaceVariant
-    val density = androidx.compose.ui.platform.LocalDensity.current
-    // Hairlines start where the text does, as in iOS lists.
-    val textStart = 20.dp + (d.avatar?.let { it + 12.dp } ?: 0.dp)
+    val hair = cs.outlineVariant
+    // Hairlines start where the text does.
+    val textStart = Gutter + (d.avatar?.let { it + 14.dp } ?: 0.dp)
     val tagged = showAccount && account != null
     Row(
-        Modifier.fillMaxWidth().clip(shape).background(sheet)
-            .drawBehind {
-                if (divider) drawLine(hair, androidx.compose.ui.geometry.Offset(with(density) { textStart.toPx() }, 0f), androidx.compose.ui.geometry.Offset(size.width, 0f), strokeWidth = 1f)
-            }
-            .tap(onClick).padding(end = 16.dp, top = d.pad, bottom = d.pad),
+        Modifier.fillMaxWidth().background(cs.background)
+            .drawBehind { if (divider) drawRect(hair, androidx.compose.ui.geometry.Offset(textStart.toPx(), 0f), androidx.compose.ui.geometry.Size(size.width - textStart.toPx(), 1.dp.toPx())) }
+            .clickable(onClick = onClick).padding(end = Gutter, top = d.pad, bottom = d.pad),
         verticalAlignment = if (d.oneLine) Alignment.CenterVertically else Alignment.Top,
     ) {
-        Box(Modifier.width(20.dp).then(if (d.oneLine) Modifier else Modifier.padding(top = 6.dp)), contentAlignment = Alignment.Center) {
-            if (unread) Box(Modifier.size(9.dp).clip(CircleShape).background(cs.primary))
+        Box(Modifier.width(Gutter).then(if (d.oneLine) Modifier else Modifier.padding(top = 7.dp)), contentAlignment = Alignment.Center) {
+            if (unread) UnreadDot(7.dp)
         }
-        d.avatar?.let { Box(Modifier.padding(end = 12.dp)) { Avatar(m.fromName, m.fromAddr, it) } }
-        Column(Modifier.weight(1f)) {
+        d.avatar?.let { Box(Modifier.padding(end = 14.dp)) { Avatar(m.fromName, it) } }
+        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(1.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Text(
                     m.fromName, if (d.oneLine) Modifier.widthIn(max = 130.dp) else Modifier.weight(1f),
                     maxLines = 1, overflow = TextOverflow.Ellipsis, color = main,
-                    fontWeight = if (unread) FontWeight.Bold else FontWeight.Medium,
-                    style = if (d == RowDensity.Compact || d.oneLine) MaterialTheme.typography.bodyMedium else MaterialTheme.typography.titleSmall,
+                    fontWeight = if (unread) FontWeight.SemiBold else FontWeight.Normal,
+                    style = if (d == RowDensity.Compact || d.oneLine) MaterialTheme.typography.bodyMedium else MaterialTheme.typography.bodyLarge,
                 )
                 if (d.oneLine) Text(
                     m.subject, Modifier.padding(start = 10.dp).weight(1f), maxLines = 1, overflow = TextOverflow.Ellipsis, color = sub,
                     style = MaterialTheme.typography.bodyMedium,
                 )
-                if (m.flagged) Icon(Icons.Filled.Star, "Starred", Modifier.padding(start = 6.dp).size(14.dp), tint = Color(0xFFF4B400))
+                if (m.flagged) Starred()
                 if (tagged) {
                     Box(Modifier.padding(start = 8.dp).size(7.dp).clip(CircleShape).background(Color(account!!.color)))
                     if (!d.oneLine) Text(
-                        account.tag, Modifier.padding(start = 4.dp).widthIn(max = 90.dp), style = MaterialTheme.typography.labelMedium,
+                        account.tag, Modifier.padding(start = 5.dp).widthIn(max = 90.dp), style = MaterialTheme.typography.labelMedium,
                         color = sub, maxLines = 1, overflow = TextOverflow.Ellipsis,
                     )
                 }
                 Text(
-                    TextUtil.listDate(m.date), Modifier.padding(start = 8.dp), style = MaterialTheme.typography.labelMedium,
+                    TextUtil.listDate(m.date), Modifier.padding(start = 10.dp), style = MaterialTheme.typography.labelMedium,
                     color = if (unread) cs.primary else sub,
                 )
             }
             if (!d.oneLine) {
                 Text(
                     m.subject, maxLines = 1, overflow = TextOverflow.Ellipsis, color = main,
-                    fontWeight = if (unread) FontWeight.SemiBold else FontWeight.Normal,
+                    fontWeight = if (unread) FontWeight.Medium else FontWeight.Normal,
                     style = if (d == RowDensity.Compact) MaterialTheme.typography.bodySmall else MaterialTheme.typography.bodyMedium,
                 )
-                if (d.snippetLines > 0 && !m.snippet.isNullOrBlank()) Text(
-                    m.snippet, maxLines = d.snippetLines, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.bodySmall, color = sub,
-                )
+                if (d.snippetLines > 0 && !m.snippet.isNullOrBlank()) Small(m.snippet, maxLines = d.snippetLines)
             }
         }
     }
 }
 
-/** Row sizes for the message list (Settings → Appearance → Message list). */
+/** Row sizes for the message list (Settings → Message list). */
 enum class RowDensity(
     val id: String, val label: String,
-    val avatar: androidx.compose.ui.unit.Dp?, val pad: androidx.compose.ui.unit.Dp, val corner: androidx.compose.ui.unit.Dp,
+    val avatar: androidx.compose.ui.unit.Dp?, val pad: androidx.compose.ui.unit.Dp,
     val gap: androidx.compose.ui.unit.Dp, val snippetLines: Int, val oneLine: Boolean = false,
 ) {
-    Comfortable("comfortable", "Comfortable", 46.dp, 16.dp, 28.dp, 10.dp, 2),
-    Default("default", "Default", 40.dp, 12.dp, 24.dp, 7.dp, 1),
-    Compact("compact", "Compact", 30.dp, 8.dp, 18.dp, 4.dp, 0),
-    Minimal("minimal", "Minimal", null, 10.dp, 16.dp, 3.dp, 0, oneLine = true);
+    Comfortable("comfortable", "Comfortable", 46.dp, 16.dp, 12.dp, 2),
+    Default("default", "Default", 40.dp, 12.dp, 10.dp, 1),
+    Compact("compact", "Compact", 30.dp, 8.dp, 6.dp, 0),
+    Minimal("minimal", "Minimal", null, 12.dp, 4.dp, 0, oneLine = true);
 
     companion object { fun of(id: String) = entries.firstOrNull { it.id == id } ?: Default }
 }
 
 /**
- * One message on a pane of glass. Unread: a clearer, raised pane, bold sender and subject, an accent dot and date.
- * Read: a fainter pane and dimmer text. In the unified inbox a short rounded bar in the account's colour sits inside
- * the pane's left edge and the account's tag sits by the date, so you can tell accounts apart.
+ * One message on a flat card. Unread: a lighter card, bolder sender and subject, an accent dot and date. Read: only the
+ * hairline, on the page's own colour. In the unified inbox a bar in the account's colour runs down the card's left edge and
+ * the account's tag sits by the date, so you can tell accounts apart.
  */
 @Composable
 fun MailRow(m: MailItem, account: Account?, showAccount: Boolean, d: RowDensity = RowDensity.Default, onClick: () -> Unit) {
     val unread = !m.seen
     val cs = MaterialTheme.colorScheme
-    val shape = RoundedCornerShape(d.corner)
-    val main = if (unread) cs.onSurface else cs.onSurface.copy(alpha = 0.68f)
-    val sub = if (unread) cs.onSurfaceVariant else cs.onSurfaceVariant.copy(alpha = 0.7f)
+    val sub = cs.onSurfaceVariant
     val tagged = showAccount && account != null
     Row(
-        Modifier.fillMaxWidth().glassCard(shape, d.corner, strong = unread).tap(onClick).height(IntrinsicSize.Min),
+        Modifier.fillMaxWidth().panel(if (unread) cs.surfaceContainerHigh else cs.background).clickable(onClick = onClick)
+            .drawBehind { if (tagged) drawRect(Color(account!!.color), size = androidx.compose.ui.geometry.Size(3.dp.toPx(), size.height)) }
+            .padding(start = 14.dp, end = 14.dp, top = d.pad, bottom = d.pad),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        // Account marker: inset and rounded, so the pane's corners don't cut it.
-        Box(
-            Modifier.padding(start = 7.dp).width(4.dp).fillMaxHeight().padding(vertical = (d.pad + 4.dp).coerceAtMost(18.dp)).clip(CircleShape)
-                .background(if (tagged) Color(account!!.color) else Color.Transparent),
-        )
+        val date = @Composable {
+            Text(TextUtil.listDate(m.date), Modifier.padding(start = 10.dp), style = MaterialTheme.typography.labelMedium, color = if (unread) cs.primary else sub)
+        }
         if (d.oneLine) {
-            Row(Modifier.weight(1f).padding(start = 9.dp, end = 14.dp, top = d.pad, bottom = d.pad), verticalAlignment = Alignment.CenterVertically) {
-                if (unread) Box(Modifier.padding(end = 8.dp).size(7.dp).clip(CircleShape).background(cs.primary))
-                Text(
-                    m.fromName, Modifier.widthIn(max = 120.dp), maxLines = 1, overflow = TextOverflow.Ellipsis, color = main,
-                    fontWeight = if (unread) FontWeight.Bold else FontWeight.Normal, style = MaterialTheme.typography.bodyMedium,
-                )
-                Text(
-                    m.subject, Modifier.padding(start = 10.dp).weight(1f), maxLines = 1, overflow = TextOverflow.Ellipsis, color = sub,
-                    fontWeight = if (unread) FontWeight.SemiBold else FontWeight.Normal, style = MaterialTheme.typography.bodyMedium,
-                )
-                if (m.flagged) Icon(Icons.Filled.Star, "Starred", Modifier.padding(start = 6.dp).size(14.dp), tint = Color(0xFFF4B400))
-                if (tagged) Box(Modifier.padding(start = 8.dp).size(8.dp).clip(CircleShape).background(Color(account!!.color)))
-                Text(
-                    TextUtil.listDate(m.date), Modifier.padding(start = 8.dp), style = MaterialTheme.typography.labelMedium,
-                    fontWeight = if (unread) FontWeight.Bold else FontWeight.Normal, color = if (unread) cs.primary else sub,
-                )
-            }
+            if (unread) UnreadDot(7.dp, Modifier.padding(end = 8.dp))
+            Text(
+                m.fromName, Modifier.widthIn(max = 120.dp), maxLines = 1, overflow = TextOverflow.Ellipsis,
+                fontWeight = if (unread) FontWeight.SemiBold else FontWeight.Normal, style = MaterialTheme.typography.bodyMedium,
+            )
+            Text(m.subject, Modifier.padding(start = 10.dp).weight(1f), maxLines = 1, overflow = TextOverflow.Ellipsis, color = sub, style = MaterialTheme.typography.bodyMedium)
+            if (m.flagged) Starred()
+            if (tagged) Box(Modifier.padding(start = 8.dp).size(8.dp).clip(CircleShape).background(Color(account!!.color)))
+            date()
             return@Row
         }
-        Row(Modifier.weight(1f).padding(start = 7.dp, end = 14.dp, top = d.pad, bottom = d.pad), verticalAlignment = Alignment.CenterVertically) {
-            d.avatar?.let { Avatar(m.fromName, m.fromAddr, it) }
-            Column(Modifier.padding(start = 12.dp).weight(1f)) {
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Text(
-                        m.fromName, Modifier.weight(1f), maxLines = 1, overflow = TextOverflow.Ellipsis, color = main,
-                        fontWeight = if (unread) FontWeight.Bold else FontWeight.Normal,
-                        style = if (d == RowDensity.Compact) MaterialTheme.typography.bodyMedium else MaterialTheme.typography.titleSmall,
-                    )
-                    if (tagged) AccountTag(account!!, Modifier.padding(start = 6.dp))
-                    Text(
-                        TextUtil.listDate(m.date), Modifier.padding(start = 8.dp), style = MaterialTheme.typography.labelMedium,
-                        fontWeight = if (unread) FontWeight.Bold else FontWeight.Normal,
-                        color = if (unread) cs.primary else sub,
-                    )
-                }
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Text(
-                        m.subject, Modifier.weight(1f), maxLines = 1, overflow = TextOverflow.Ellipsis, color = main,
-                        fontWeight = if (unread) FontWeight.SemiBold else FontWeight.Normal,
-                        style = if (d == RowDensity.Compact) MaterialTheme.typography.bodySmall else MaterialTheme.typography.bodyMedium,
-                    )
-                    if (m.flagged) Icon(Icons.Filled.Star, "Starred", Modifier.padding(start = 6.dp).size(16.dp), tint = Color(0xFFF4B400))
-                    if (unread) Box(Modifier.padding(start = 8.dp).size(8.dp).clip(CircleShape).background(cs.primary))
-                }
-                if (d.snippetLines > 0 && !m.snippet.isNullOrBlank()) Text(
-                    m.snippet, Modifier.padding(top = if (d.snippetLines > 1) 2.dp else 0.dp),
-                    maxLines = d.snippetLines, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.bodySmall, color = sub,
+        d.avatar?.let { Box(Modifier.padding(end = 14.dp)) { Avatar(m.fromName, it) } }
+        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(1.dp)) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text(
+                    m.fromName, Modifier.weight(1f), maxLines = 1, overflow = TextOverflow.Ellipsis,
+                    fontWeight = if (unread) FontWeight.SemiBold else FontWeight.Normal,
+                    style = if (d == RowDensity.Compact) MaterialTheme.typography.bodyMedium else MaterialTheme.typography.bodyLarge,
                 )
+                if (tagged) AccountTag(account!!, Modifier.padding(start = 6.dp))
+                date()
             }
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text(
+                    m.subject, Modifier.weight(1f), maxLines = 1, overflow = TextOverflow.Ellipsis,
+                    fontWeight = if (unread) FontWeight.Medium else FontWeight.Normal,
+                    style = if (d == RowDensity.Compact) MaterialTheme.typography.bodySmall else MaterialTheme.typography.bodyMedium,
+                )
+                if (m.flagged) Starred()
+                if (unread) UnreadDot(7.dp, Modifier.padding(start = 8.dp))
+            }
+            if (d.snippetLines > 0 && !m.snippet.isNullOrBlank()) Small(m.snippet, maxLines = d.snippetLines)
         }
     }
 }
 
 @Composable
-private fun Welcome(hz: HazeState, onAdd: () -> Unit) {
-    Column(Modifier.fillMaxWidth().padding(top = 72.dp, start = 16.dp, end = 16.dp), horizontalAlignment = Alignment.CenterHorizontally) {
-        Text("One inbox for all your mail", style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Bold, textAlign = androidx.compose.ui.text.style.TextAlign.Center)
+private fun Welcome(onAdd: () -> Unit) {
+    Column(Modifier.padding(horizontal = Gutter, vertical = 24.dp), verticalArrangement = Arrangement.spacedBy(18.dp)) {
+        Text("One inbox for all your mail", style = MaterialTheme.typography.headlineMedium)
         Text(
             "Add Gmail, iCloud, Yahoo or any IMAP account. New mail arrives instantly, and every account lands in this one inbox.",
-            Modifier.padding(top = 10.dp, bottom = 24.dp), color = MaterialTheme.colorScheme.onSurfaceVariant,
-            textAlign = androidx.compose.ui.text.style.TextAlign.Center,
+            color = MaterialTheme.colorScheme.onSurfaceVariant, style = MaterialTheme.typography.bodyLarge,
         )
-        GlassPillButton(hz, Icons.Outlined.PersonAdd, "Add an account", onClick = onAdd)
+        SolidButton("Add an account", icon = Icons.Outlined.PersonAdd, onClick = onAdd)
     }
 }

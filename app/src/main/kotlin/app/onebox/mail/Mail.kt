@@ -34,6 +34,7 @@ import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
 import java.util.concurrent.ConcurrentHashMap
 import javax.mail.Flags
 import javax.mail.Folder
@@ -237,7 +238,21 @@ object Mail {
     }
 
     /** Pull-to-refresh, and the background fallback when the push service can't run. */
-    suspend fun refreshAll(notify: Boolean = true) = withContext(Dispatchers.IO) {
+    /**
+     * A refresh the user pulled for: [ref]'s folder, or every inbox when null. Answers with what to say about it, or null when it is
+     * taking so long that the page shouldn't wait (it goes on in the background).
+     */
+    suspend fun pull(ref: FolderRef?): String? {
+        fun items() = if (ref == null) inboxes.value.values.flatten() else folderLists.value[ref.key].orEmpty()
+        val before = items()
+        val work = scope.async { if (ref == null) refreshAll() else loadFolder(ref) }
+        val ok = withTimeoutOrNull(15_000) { work.await() } ?: return null
+        val new = MailItem.newSince(before, items())
+        return if (new > 0) "$new new" else if (ok) "Up to date" else "Could not refresh"
+    }
+
+    /** True if every account could be reached. */
+    suspend fun refreshAll(notify: Boolean = true): Boolean = withContext(Dispatchers.IO) {
         refreshing.value = true
         try {
             val errors = accounts.value.map { a ->
@@ -251,14 +266,16 @@ object Mail {
             persistNow()
             syncSpamQuietly(force = true)
             errors.firstOrNull()?.let { messages.tryEmit(it) }
+            errors.isEmpty()
         } finally {
             refreshing.value = false
         }
     }
 
-    suspend fun loadFolder(ref: FolderRef): Unit = withContext(Dispatchers.IO) {
-        if (ref.isUnifiedSpam) { loadUnifiedSpam(ref); return@withContext }
-        val a = account(ref.accountId) ?: return@withContext
+    /** True if the folder could be read. */
+    suspend fun loadFolder(ref: FolderRef): Boolean = withContext(Dispatchers.IO) {
+        if (ref.isUnifiedSpam) return@withContext loadUnifiedSpam(ref)
+        val a = account(ref.accountId) ?: return@withContext false
         loadingFolder.value = ref.key
         try {
             val list = withFolder(a, ref.fullName, Folder.READ_ONLY) { _, f ->
@@ -267,8 +284,10 @@ object Mail {
                 withSnippets(a, f, items, limit = 25)
             }
             folderLists.update { it + (ref.key to list) }
+            true
         } catch (e: Exception) {
             messages.tryEmit(Imap.friendly(e))
+            false
         } finally {
             loadingFolder.value = null
         }
@@ -288,7 +307,8 @@ object Mail {
     }
 
     /** Every account's Spam/Junk folder, merged newest first (each message keeps its account tag). */
-    private suspend fun loadUnifiedSpam(ref: FolderRef, quiet: Boolean = false) = withContext(Dispatchers.IO) {
+    private suspend fun loadUnifiedSpam(ref: FolderRef, quiet: Boolean = false): Boolean = withContext(Dispatchers.IO) {
+        val failed = java.util.concurrent.atomic.AtomicBoolean(false)
         if (!quiet) loadingFolder.value = ref.key
         lastSpamSync = System.currentTimeMillis()
         try {
@@ -304,12 +324,13 @@ object Mail {
                                 withSnippets(a, f, Imap.latest(f, a).map { it.copy(snippet = known[it.key]?.snippet) }, limit = 15)
                             } finally { runCatching { f.close(false) } }
                         }
-                    }.onFailure { if (!quiet) messages.tryEmit("${a.email}: ${Imap.friendly(it)}") }
+                    }.onFailure { failed.set(true); if (!quiet) messages.tryEmit("${a.email}: ${Imap.friendly(it)}") }
                         // Keep what we had for an account that couldn't be reached this time.
                         .getOrDefault(known.values.filter { it.accountId == a.id })
                 }
             }.awaitAll()
             folderLists.update { it + (ref.key to parts.flatten().sortedByDescending { m -> m.date }) }
+            !failed.get()
         } finally {
             if (!quiet) loadingFolder.value = null
         }

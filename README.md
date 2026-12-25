@@ -6,26 +6,20 @@
 
 A deliberately small Android mail app: add your accounts, and everything lands in a single unified inbox, the moment it arrives.
 
-[![Latest release](https://img.shields.io/github/v/release/manor7777/onebox?style=for-the-badge&color=4F6BED&label=release)](https://github.com/manor7777/onebox/releases/latest)
+[![Latest release](https://img.shields.io/github/v/release/manor7777/onebox?style=for-the-badge&color=3E6D8A&label=release)](https://github.com/manor7777/onebox/releases/latest)
 [![Build](https://img.shields.io/github/actions/workflow/status/manor7777/onebox/build.yml?style=for-the-badge&label=build)](https://github.com/manor7777/onebox/actions/workflows/build.yml)
 [![Android 12+](https://img.shields.io/badge/Android-12%2B-3DDC84?style=for-the-badge&logo=android&logoColor=white)](#install)
-[![Licence](https://img.shields.io/badge/licence-GPL--3.0-8E4FD8?style=for-the-badge)](LICENSE)
+[![Licence](https://img.shields.io/badge/licence-GPL--3.0-3E6D8A?style=for-the-badge)](LICENSE)
 
 [**Download**](https://github.com/manor7777/onebox/releases/latest) · [Features](#features) · [Sign in](#signing-in-app-passwords) · [How push works](#how-push-works) · [Build](#building-and-releasing)
 
 <br>
 
-<picture>
-  <source media="(prefers-color-scheme: dark)" srcset="docs/inbox-dark.svg">
-  <img src="docs/inbox-light.svg" width="300" alt="The unified inbox, grouped by day">
-</picture>
+<img src="docs/inbox-light.jpg" width="300" alt="The unified inbox, grouped by day, in the light theme">
 &nbsp;&nbsp;
-<picture>
-  <source media="(prefers-color-scheme: dark)" srcset="docs/inbox-light.svg">
-  <img src="docs/inbox-dark.svg" width="300" alt="The unified inbox in the dark theme">
-</picture>
+<img src="docs/inbox-dark.jpg" width="300" alt="The unified inbox in the dark theme">
 
-<sub>Illustrative screens with sample mail. Light and dark themes, plus pure black.</sub>
+<sub>Drawn by the app itself with sample mail. Light and dark themes, plus pure black.</sub>
 
 </div>
 
@@ -37,7 +31,7 @@ A deliberately small Android mail app: add your accounts, and everything lands i
 - **Instant, not every 15 minutes.** A live IMAP IDLE connection per account, so mail arrives in seconds.
 - **No Google sign-in needed.** Works with app passwords, so there is no verified cloud project and no account to give permission to.
 - **Fast to open.** Lists and the newest messages are cached on the phone, so what you see is there straight away, even offline.
-- **Beautiful and calm.** Frosted-glass design in the style of Firsthand, with light, dark and pure black themes.
+- **Beautiful and calm.** The flat, matte house style of Foyer and Larder, with light, dark and pure black themes.
 
 ## Features
 
@@ -46,7 +40,7 @@ A deliberately small Android mail app: add your accounts, and everything lands i
 <td width="50%" valign="top">
 
 ### 📥 Unified inbox
-Every account's INBOX merged, newest first, grouped under *Today*, *Yesterday* and weekdays like Apple Mail. With more than one account, each message carries a coloured dot and the account's name (the nickname you chose, e.g. *Work*). Each account's own inbox is one tap away in the menu. The **unread filter** at the bottom left (like iOS Mail's, in glass) shows only unread mail in any list and turns into an *Unread · 4* pill while on; mail you open stays put until you turn it off.
+Every account's INBOX merged, newest first, grouped under *Today*, *Yesterday* and weekdays like Apple Mail. With more than one account, each message carries a coloured dot and the account's name (the nickname you chose, e.g. *Work*). Each account's own inbox is one tap away in the menu. The **unread filter** at the bottom left (like iOS Mail's) shows only unread mail in any list and reads *Unread · 4* while on; mail you open stays put until you turn it off.
 
 </td>
 <td width="50%" valign="top">
@@ -66,7 +60,7 @@ High-priority alerts with sound, vibration and a pop-up, also while the app is o
 <td valign="top">
 
 ### 🍔 Menu with folders
-A frosted-glass drawer: the unified **Inbox**, a unified **Spam &amp; junk** (every account's Spam or Junk folder, with *Not spam*), then one line per account. Tap an account to open its Inbox, Sent, Drafts, Starred, All mail / Archive, Trash and your own labels. The menu remembers what you opened.
+A flat side menu: the unified **Inbox**, a unified **Spam &amp; junk** (every account's Spam or Junk folder, with *Not spam*), then one line per account. Tap an account to open its Inbox, Sent, Drafts, Starred, All mail / Archive, Trash and your own labels. The menu remembers what you opened.
 
 </td>
 </tr>
@@ -93,8 +87,8 @@ Emails are darkened in dark mode, with *Original colours* to see one as sent. Re
 </td>
 <td valign="top">
 
-### 🪟 Glass design
-Material You colours over a soft backdrop, frosted headers and buttons, glass panes, iOS-style switches. Pick *Grouped* or *Cards* and four row sizes (*Comfortable*, *Default*, *Compact*, *Minimal*) with a live preview.
+### 🎨 House style
+Matte surfaces, hairlines and spaced capitals, faintly tinted by one accent. Pick from 13 accents or follow your wallpaper, square or soft corners, and light, dark or black. Mail shows *Grouped* or as *Cards* in four row sizes (*Comfortable*, *Default*, *Compact*, *Minimal*) with a live preview. Pull the page down to refresh, as in Foyer: it uncovers the wordmark and then says how many are new.
 
 </td>
 </tr>
@@ -176,7 +170,7 @@ Requires Android 12 or newer.
 
 ## Building and releasing
 
-- Every push runs the *Build APK* workflow. On `main` and on manual runs: unit tests, then a release APK signed with the release key, uploaded as an artifact. Other branches only run the tests and a compile check, and never see the signing secrets. Without the signing secrets it only checks that the code compiles and publishes nothing: there are never debug-signed APKs, so every APK installs over the last one.
+- Every push runs the *Build APK* workflow. On `main` and on manual runs: unit tests, then a release APK signed with the release key, uploaded as an artifact. Other branches only run the tests and a compile check, and never see the signing secrets. Every run also keeps pictures of each screen (the *screens* artifact), drawn with made-up mail. Without the signing secrets it only checks that the code compiles and publishes nothing: there are never debug-signed APKs, so every APK installs over the last one.
 - A *Smoke test* workflow launches the app on an emulator in light and dark mode and fails on a crash.
 - To publish a release: **Actions → Build APK → Run workflow**, tick **release**. Version = `0.1.<run number>`.
 - Signing uses the repository secrets `KEYSTORE_B64` (base64 of the `.jks`), `KEYSTORE_PASSWORD`, `KEY_ALIAS` and `KEY_PASSWORD`. Keep a backup of the keystore: Android only accepts updates signed with the same key.
@@ -184,8 +178,8 @@ Requires Android 12 or newer.
 
 ## Built with
 
-Kotlin · Jetpack Compose · Material 3 · [Haze](https://github.com/chrisbanes/haze) (blur) · AGSL shaders · [JavaMail for Android](https://github.com/eclipse-ee4j/javamail) · WorkManager · kotlinx.serialization
+Kotlin · Jetpack Compose · Material 3 · [JavaMail for Android](https://github.com/eclipse-ee4j/javamail) · WorkManager · kotlinx.serialization
 
 ## Licence
 
-GPL-3.0, like Firsthand. Uses JavaMail for Android (EPL-2.0 / GPL-2.0 with Classpath Exception) and Haze (Apache-2.0).
+GPL-3.0, like Firsthand. Uses JavaMail for Android (EPL-2.0 / GPL-2.0 with Classpath Exception) and the [Inter](https://github.com/rsms/inter) typeface (SIL Open Font License 1.1).

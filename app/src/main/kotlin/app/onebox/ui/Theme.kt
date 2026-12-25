@@ -1,63 +1,99 @@
 package app.onebox.ui
 
-import android.os.Build
+import android.app.Activity
 import androidx.compose.foundation.isSystemInDarkTheme
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.*
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.SideEffect
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.lerp
-import androidx.compose.ui.graphics.luminance
+import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.platform.LocalContext
-
-/** Accent presets (name to hex). "dynamic" means wallpaper colours (Material You). */
-val AccentPresets = listOf(
-    "Indigo" to "#3B3FA8", "Blue" to "#1565C0", "Teal" to "#00796B", "Green" to "#2E7D32",
-    "Orange" to "#E65100", "Red" to "#C62828", "Pink" to "#AD1457", "Purple" to "#6A1B9A",
-)
+import androidx.compose.ui.platform.LocalView
+import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.font.Font
+import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.dp
+import androidx.core.view.WindowCompat
+import app.onebox.R
 
 fun parseAccent(hex: String): Color? = runCatching {
     Color(android.graphics.Color.parseColor(if (hex.startsWith("#")) hex else "#$hex"))
 }.getOrNull()
 
-/** A light/dark colour scheme derived from one seed colour (an approximation of tonal palettes). */
-private fun seedScheme(seed: Color, dark: Boolean): ColorScheme {
-    val base = if (dark) Color(0xFF121212) else Color(0xFFFFFBFF)
-    val surface = lerp(base, seed, if (dark) 0.07f else 0.03f)
-    val primary = if (dark) lerp(seed, Color.White, 0.45f) else seed
-    val onPrimary = if (primary.luminance() > 0.5f) Color.Black else Color.White
-    val container = lerp(surface, seed, if (dark) 0.38f else 0.16f)
-    val onSurface = if (dark) Color(0xFFE6E1E5) else Color(0xFF1C1B1F)
-    val variant = lerp(onSurface, surface, 0.3f)
-    val secondary = lerp(primary, if (dark) Color.White else Color.Gray, 0.35f)
-    return if (dark) darkColorScheme(
-        primary = primary, onPrimary = onPrimary, primaryContainer = container, onPrimaryContainer = onSurface,
-        secondary = secondary, background = surface, surface = surface, onSurface = onSurface, onSurfaceVariant = variant,
-        surfaceContainer = lerp(surface, seed, 0.10f), surfaceContainerHigh = lerp(surface, seed, 0.14f),
-    ) else lightColorScheme(
-        primary = primary, onPrimary = onPrimary, primaryContainer = container, onPrimaryContainer = onSurface,
-        secondary = secondary, background = surface, surface = surface, onSurface = onSurface, onSurfaceVariant = variant,
-        surfaceContainer = lerp(surface, seed, 0.07f), surfaceContainerHigh = lerp(surface, seed, 0.11f),
+val Inter = FontFamily(
+    Font(R.font.inter_light, FontWeight.Light), Font(R.font.inter_regular, FontWeight.Normal),
+    Font(R.font.inter_medium, FontWeight.Medium), Font(R.font.inter_semibold, FontWeight.SemiBold),
+)
+
+/** Colours Material has no name for (bars, the accent over photos). Everything else comes from MaterialTheme.colorScheme. */
+val LocalPalette = staticCompositionLocalOf { Palette(0xFF9FC1D6.toInt(), dark = true) }
+
+private fun scheme(p: Palette): ColorScheme {
+    fun c(v: Int) = Color(v)
+    val base = if (p.dark) darkColorScheme() else lightColorScheme()
+    return base.copy(
+        primary = c(p.accent), onPrimary = c(p.onAccent), primaryContainer = c(p.raised), onPrimaryContainer = c(p.accent),
+        inversePrimary = c(p.accent), secondary = c(p.accent), onSecondary = c(p.onAccent),
+        secondaryContainer = c(p.raised), onSecondaryContainer = c(p.text),
+        tertiary = c(p.accent), onTertiary = c(p.onAccent), tertiaryContainer = c(p.raised), onTertiaryContainer = c(p.text),
+        background = c(p.background), onBackground = c(p.text), surface = c(p.background), onSurface = c(p.text),
+        surfaceVariant = c(p.raised), onSurfaceVariant = c(p.muted), surfaceTint = c(p.background),
+        surfaceBright = c(p.raised), surfaceDim = c(p.background),
+        surfaceContainerLowest = c(p.background), surfaceContainerLow = c(p.panel), surfaceContainer = c(p.panel),
+        surfaceContainerHigh = c(p.control), surfaceContainerHighest = c(p.raised),
+        outline = c(p.outline), outlineVariant = c(p.line),
+        // Deleting: the same brick red in every accent.
+        errorContainer = Color(0xFFB3372C), onErrorContainer = Color.White,
     )
 }
 
-/** Material You by default; a chosen accent overrides it. [mode] is "system", "light", "dark" or "black" (dark on pure black, for OLED screens). */
-@Composable
-fun OneboxTheme(accent: String = "dynamic", mode: String = "system", content: @Composable () -> Unit) {
-    val dark = when (mode) { "dark", "black" -> true; "light" -> false; else -> isSystemInDarkTheme() }
-    val ctx = LocalContext.current
-    val seed = if (accent == "dynamic") null else parseAccent(accent)
-    val scheme = when {
-        seed != null -> seedScheme(seed, dark)
-        Build.VERSION.SDK_INT >= Build.VERSION_CODES.S -> if (dark) dynamicDarkColorScheme(ctx) else dynamicLightColorScheme(ctx)
-        else -> seedScheme(Color(0xFF5B5FE0), dark)
-    }.let { if (mode == "black") it.onBlack() else it }
-    MaterialTheme(colorScheme = scheme, content = content)
+/** Material's type sizes in Inter: big titles are light, labels medium. */
+private fun type(): Typography {
+    val t = Typography()
+    fun TextStyle.inter(w: FontWeight? = null) = copy(fontFamily = Inter, fontWeight = w ?: fontWeight)
+    return Typography(
+        t.displayLarge.inter(FontWeight.Light), t.displayMedium.inter(FontWeight.Light), t.displaySmall.inter(FontWeight.Light),
+        t.headlineLarge.inter(FontWeight.Light), t.headlineMedium.inter(FontWeight.Light), t.headlineSmall.inter(FontWeight.Light),
+        t.titleLarge.inter(FontWeight.Normal), t.titleMedium.inter(FontWeight.Medium), t.titleSmall.inter(FontWeight.Medium),
+        t.bodyLarge.inter(), t.bodyMedium.inter(), t.bodySmall.inter(), t.labelLarge.inter(), t.labelMedium.inter(), t.labelSmall.inter(),
+    )
 }
 
-/** The dark scheme on true black: pixels off on OLED screens. Cards and containers stay a touch lighter so they still read as cards. */
-private fun ColorScheme.onBlack(): ColorScheme = copy(
-    background = Color.Black, surface = Color.Black,
-    surfaceContainerLowest = Color.Black, surfaceContainerLow = Color(0xFF080808),
-    surfaceContainer = lerp(Color(0xFF101010), primary, 0.04f), surfaceContainerHigh = lerp(Color(0xFF181818), primary, 0.05f),
-    surfaceContainerHighest = lerp(Color(0xFF202020), primary, 0.06f), surfaceVariant = Color(0xFF1A1A1A),
-)
+/** Card corners: "square" (a hair of rounding) or "soft". Every card, button, field and dialog uses the one radius. */
+const val CORNERS_SQUARE = "square"
+const val CORNERS_SOFT = "soft"
+
+/**
+ * [accent] is a hex colour or "dynamic" (the wallpaper's colour). [mode] is "system", "light", "dark" or "black" (dark on pure black, for
+ * OLED screens). [corners] is [CORNERS_SQUARE] or [CORNERS_SOFT].
+ */
+@Composable
+fun OneboxTheme(accent: String = DEFAULT_ACCENT, mode: String = "system", corners: String = CORNERS_SQUARE, content: @Composable () -> Unit) {
+    val dark = when (mode) { "dark", "black" -> true; "light" -> false; else -> isSystemInDarkTheme() }
+    val ctx = LocalContext.current
+    // Material You gives the hue; the surfaces are still ours. (Android 12, the app's minimum, always has wallpaper colours.)
+    val seed = if (accent == "dynamic") (if (dark) dynamicDarkColorScheme(ctx) else dynamicLightColorScheme(ctx)).primary
+    else parseAccent(accent) ?: parseAccent(DEFAULT_ACCENT)!!
+    val palette = remember(seed, dark, mode) { Palette(seed.toArgb(), dark, black = mode == "black") }
+    val colours = remember(palette) { scheme(palette) }
+    val typography = remember { type() }
+    val r = RoundedCornerShape(if (corners == CORNERS_SOFT) 12.dp else 2.dp)
+    // The theme chosen here can differ from the system's, so the status and navigation bar icons follow ours.
+    val view = LocalView.current
+    SideEffect {
+        (view.context as? Activity)?.window?.let { w ->
+            WindowCompat.getInsetsController(w, view).apply { isAppearanceLightStatusBars = !dark; isAppearanceLightNavigationBars = !dark }
+        }
+    }
+    CompositionLocalProvider(LocalPalette provides palette) {
+        MaterialTheme(colorScheme = colours, typography = typography, shapes = Shapes(r, r, r, r, r)) {
+            // Without this, text that names no colour is black, even on the dark page.
+            CompositionLocalProvider(LocalContentColor provides colours.onSurface, content = content)
+        }
+    }
+}

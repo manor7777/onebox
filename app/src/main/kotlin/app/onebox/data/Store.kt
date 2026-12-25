@@ -103,6 +103,14 @@ class Prefs(ctx: Context) {
     /** "system", "light", "dark" or "black". */
     val theme = MutableStateFlow(sp.getString("theme", "system") ?: "system")
 
+    /** A hex colour, or "dynamic" for the wallpaper's. */
+    val accent = MutableStateFlow(sp.getString("accent", null) ?: "#9FC1D6")
+    fun setAccent(v: String) { accent.value = v; sp.edit().putString("accent", v).apply() }
+
+    /** Corners of cards, buttons and fields: "square" or "soft". */
+    val corners = MutableStateFlow(sp.getString("corners", null) ?: "square")
+    fun setCorners(v: String) { corners.value = v; sp.edit().putString("corners", v).apply() }
+
     /** What a swipe does in the inbox: "archive", "read" (toggle read/unread), "delete" or "none". */
     val swipeLeft = MutableStateFlow(sp.getString("swipe_left", "archive") ?: "archive")
     val swipeRight = MutableStateFlow(sp.getString("swipe_right", "archive") ?: "archive")
@@ -116,7 +124,7 @@ class Prefs(ctx: Context) {
     val density = MutableStateFlow(sp.getString("density", "default") ?: "default")
     fun setDensity(d: String) { density.value = d; sp.edit().putString("density", d).apply() }
 
-    /** "grouped" (one glass sheet per day with hairline dividers, like Apple Mail) or "cards" (a glass card per message). */
+    /** "grouped" (flat rows under a heading per day, with hairlines between) or "cards" (a card per message). */
     val listStyle = MutableStateFlow(sp.getString("list_style", "grouped") ?: "grouped")
     fun setListStyle(v: String) { listStyle.value = v; sp.edit().putString("list_style", v).apply() }
 
