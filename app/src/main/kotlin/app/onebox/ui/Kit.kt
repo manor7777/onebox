@@ -251,7 +251,7 @@ fun PullPage(onRefresh: suspend () -> String?, modifier: Modifier = Modifier, co
             }
         },
         indicator = {
-            if (shown) Box(Modifier.align(Alignment.TopCenter).padding(top = top).clipToBounds()) {
+            if (shown) Box(Modifier.matchParentSize().padding(top = top).clipToBounds()) {
                 PullPanel(
                     { pull.distanceFraction }, running && result == null, result ?: if (running) "Refreshing" else if (past) "Release" else "Pull to refresh",
                     Modifier.graphicsLayer { translationY = pull.distanceFraction * PullRest.toPx() - PullPanelHeight.toPx() },
