@@ -111,7 +111,7 @@ fun InboxScreen(
                         items.isEmpty() -> item {
                             Text(
                                 when {
-                                    busy && all.isEmpty() -> "Loading…"
+                                    busy -> "Loading…"
                                     unreadOnly -> "No unread mail."
                                     folder == null -> "Your inbox is empty."
                                     else -> "Nothing in this folder."

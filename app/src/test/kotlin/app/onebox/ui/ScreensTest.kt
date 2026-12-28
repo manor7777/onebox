@@ -33,7 +33,6 @@ import app.onebox.data.MailItem
 import app.onebox.data.PushStatus
 import app.onebox.mail.Body
 import app.onebox.mail.Mail
-import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.serialization.json.Json
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
@@ -130,23 +129,6 @@ class ScreensTest {
         drag(14, -20) // back up again: letting go refreshes nothing
         row.performTouchInput { up() }
         rule.onNodeWithText("ONEBOX").assertDoesNotExist()
-    }
-
-    /** With the unread filter on and everything read, a refresh doesn't pretend the mail is still loading. */
-    @Test fun refreshingWithNothingUnread() {
-        @Suppress("UNCHECKED_CAST")
-        val inboxes = Mail::class.java.getDeclaredField("inboxes").apply { isAccessible = true }.get(Mail) as MutableStateFlow<Map<String, List<MailItem>>>
-        val before = inboxes.value
-        try {
-            inboxes.value = before.mapValues { (_, l) -> l.map { it.copy(seen = true) } }
-            rule.waitUntil(5000) { Mail.inbox.value.all { it.seen } }
-            Mail.refreshing.value = true
-            draw("inbox-none-unread") { Inbox() }
-            rule.onNodeWithContentDescription("Show unread only").performClick()
-            rule.onNodeWithText("No unread mail.").assertIsDisplayed()
-            rule.onNodeWithText("Loading…").assertDoesNotExist()
-            save("inbox-none-unread")
-        } finally { Mail.refreshing.value = false; inboxes.value = before }
     }
 
     @Test fun aPulledRefreshSaysHowItWent() {
