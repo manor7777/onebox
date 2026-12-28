@@ -81,7 +81,7 @@ fun InboxScreen(
     LaunchedEffect(folder) { if (folder != null) Mail.loadFolder(folder) }
 
     Column(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background)) {
-        PullPage(onRefresh = { Mail.pull(folder) }, modifier = Modifier.weight(1f)) {
+        PullPage(onRefresh = { Mail.pull(folder) }, modifier = Modifier.weight(1f)) { pulled ->
             Column(Modifier.fillMaxSize()) {
                 PageHeader(folder?.label ?: "Inbox", leading = { SquareButton(Icons.Outlined.Menu, "Folders", onClick = onMenu) })
                 // Whose folder this is.
@@ -95,8 +95,8 @@ fun InboxScreen(
                     Modifier.padding(start = Gutter, end = Gutter, bottom = 8.dp), style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.error, maxLines = 2, overflow = TextOverflow.Ellipsis,
                 )
-                // The line always has its place, so the list doesn't shift when it shows.
-                Box(Modifier.fillMaxWidth().height(2.dp)) { if (busy) LoadingLine() }
+                // The line always has its place, so the list doesn't shift when it shows. A pulled refresh has its own, above.
+                Box(Modifier.fillMaxWidth().height(2.dp)) { if (busy && !pulled) LoadingLine() }
                 LazyColumn(
                     Modifier.weight(1f).fillMaxWidth(),
                     contentPadding = PaddingValues(
@@ -111,7 +111,7 @@ fun InboxScreen(
                         items.isEmpty() -> item {
                             Text(
                                 when {
-                                    busy -> "Loading…"
+                                    busy && all.isEmpty() -> "Loading…"
                                     unreadOnly -> "No unread mail."
                                     folder == null -> "Your inbox is empty."
                                     else -> "Nothing in this folder."

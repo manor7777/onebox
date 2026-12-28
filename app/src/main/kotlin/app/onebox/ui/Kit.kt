@@ -215,11 +215,12 @@ private val PullPanelHeight = 88.dp
 /**
  * Pull to refresh, as in Foyer: the whole page moves down with your finger and uncovers the wordmark, which opens up as you pull,
  * a line that fills, and what letting go will do. After a refresh it says how it went ([onRefresh]'s answer, or null to say
- * nothing) and the page springs back. A refresh that happens by itself never moves the page. Takes care of the status bar's space.
+ * nothing) and the page springs back. A refresh that happens by itself never moves the page. [content] is told while a pulled refresh
+ * is showing its own line, so it doesn't show a second one. Takes care of the status bar's space.
  */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun PullPage(onRefresh: suspend () -> String?, modifier: Modifier = Modifier, content: @Composable () -> Unit) {
+fun PullPage(onRefresh: suspend () -> String?, modifier: Modifier = Modifier, content: @Composable (pulled: Boolean) -> Unit) {
     val scope = rememberCoroutineScope()
     val view = LocalView.current
     val pull = rememberPullToRefreshState()
@@ -259,7 +260,7 @@ fun PullPage(onRefresh: suspend () -> String?, modifier: Modifier = Modifier, co
             }
         },
     ) {
-        Box(Modifier.fillMaxSize().graphicsLayer { translationY = pull.distanceFraction * PullRest.toPx() }.padding(top = top)) { content() }
+        Box(Modifier.fillMaxSize().graphicsLayer { translationY = pull.distanceFraction * PullRest.toPx() }.padding(top = top)) { content(running) }
     }
 }
 
