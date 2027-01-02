@@ -26,11 +26,21 @@ import javax.mail.internet.InternetAddress
 import javax.mail.internet.MimeBodyPart
 import javax.mail.internet.MimeMessage
 import javax.mail.internet.MimeMultipart
+import javax.mail.search.AndTerm
+import javax.mail.search.BodyTerm
+import javax.mail.search.FromStringTerm
+import javax.mail.search.OrTerm
+import javax.mail.search.RecipientStringTerm
+import javax.mail.search.SubjectTerm
 import javax.mail.util.ByteArrayDataSource
 import javax.activation.DataHandler
 
 /** Text of a message for the reader. */
-data class Body(val html: String?, val text: String?, val attachments: List<Attachment>, val references: String = "") {
+data class Body(
+    val html: String?, val text: String?, val attachments: List<Attachment>, val references: String = "",
+    /** The List-Unsubscribe and List-Unsubscribe-Post headers ("" = the message has none, null = not looked up yet). */
+    val unsubscribe: String? = null, val unsubscribePost: String = "",
+) {
     /** The text part, unless it is markup junk some senders auto-generate (CSS, Outlook XML): then the HTML as text. */
     val plain: String get() = text?.takeUnless { html != null && TextUtil.looksLikeMarkup(it) } ?: html?.let(TextUtil::htmlToText) ?: text.orEmpty()
 }
@@ -151,8 +161,12 @@ object Imap {
         }
         walk(m, 0, "")
         val refs = runCatching { m.getHeader("References")?.firstOrNull() }.getOrNull().orEmpty().trim()
-        return Body(html, text, files, refs)
+        val (unsub, post) = runCatching { unsubscribeHeaders(m) }.getOrDefault(null to "")
+        return Body(html, text, files, refs, unsub, post)
     }
+
+    fun unsubscribeHeaders(m: Message): Pair<String, String> =
+        m.getHeader("List-Unsubscribe")?.joinToString(",").orEmpty() to m.getHeader("List-Unsubscribe-Post")?.firstOrNull().orEmpty()
 
     /** The part of [m] at [path] (as in [Attachment.path]). */
     fun partAt(m: Part, path: String): Part {
@@ -183,6 +197,36 @@ object Imap {
     private val structureProfile = FetchProfile().apply {
         add(FetchProfile.Item.CONTENT_INFO) // BODYSTRUCTURE: walking the parts then costs no round trip per part
         add(UIDFolder.FetchProfileItem.UID)
+        for (h in listOf("References", "List-Unsubscribe", "List-Unsubscribe-Post")) add(h) // else a round trip each
+    }
+
+    /**
+     * The newest [count] messages of an open folder in which every one of [words] appears in the sender, recipients, subject
+     * or text. The server does the searching, so this finds mail that isn't on the phone.
+     */
+    fun search(folder: IMAPFolder, a: Account, words: List<String>, count: Int = LIST_SIZE): List<MailItem> {
+        if (words.isEmpty() || folder.messageCount <= 0) return emptyList()
+        val each = words.map { w ->
+            OrTerm(arrayOf(FromStringTerm(w), RecipientStringTerm(Message.RecipientType.TO, w), SubjectTerm(w), BodyTerm(w)))
+        }
+        val hits = folder.search(if (each.size == 1) each[0] else AndTerm(each.toTypedArray()))
+        val msgs = hits.sortedBy { it.messageNumber }.takeLast(count).toTypedArray()
+        if (msgs.isEmpty()) return emptyList()
+        folder.fetch(msgs, listProfile)
+        return msgs.mapNotNull { runCatching { item(a, folder, it as IMAPMessage) }.getOrNull() }.sortedByDescending { it.date }
+    }
+
+    /**
+     * True if [e] means the server couldn't be reached (so trying again later makes sense), not that it said no.
+     */
+    fun isConnectionProblem(e: Throwable): Boolean {
+        var c: Throwable? = e
+        while (c != null) {
+            if (c is AuthenticationFailedException) return false
+            if (c is java.io.IOException || c is javax.mail.FolderClosedException || c is javax.mail.StoreClosedException) return true
+            c = c.cause
+        }
+        return false
     }
 
     /**

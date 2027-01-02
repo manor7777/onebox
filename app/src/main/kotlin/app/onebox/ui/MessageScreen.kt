@@ -61,8 +61,6 @@ fun MessageScreen(
     key: String, onBack: () -> Unit,
     onReply: (MailItem, String, Boolean) -> Unit, onForward: (MailItem, String) -> Unit,
 ) {
-    val scope = rememberCoroutineScope()
-    val ctx = androidx.compose.ui.platform.LocalContext.current
     val inbox by Mail.inbox.collectAsStateWithLifecycle()
     val lists by Mail.folderLists.collectAsStateWithLifecycle()
     val accounts by Mail.accounts.collectAsStateWithLifecycle()
@@ -82,28 +80,27 @@ fun MessageScreen(
         title = null, onBack = onBack, spacing = 0.dp,
         actions = {
             if (m != null) {
-                if (folderKind == FolderKind.Inbox) SquareButton(Icons.Outlined.Archive, "Archive") { scope.launch { Mail.archive(m) }; onBack() }
+                if (folderKind == FolderKind.Inbox) SquareButton(Icons.Outlined.Archive, "Archive") { Mail.archive(m); onBack() }
                 if (folderKind == FolderKind.Spam) SquareButton(Icons.Outlined.MoveToInbox, "Not spam") {
-                    scope.launch { Mail.notSpam(m) }
-                    android.widget.Toast.makeText(ctx, "Moved to the inbox", android.widget.Toast.LENGTH_SHORT).show()
+                    Mail.notSpam(m)
                     onBack()
                 }
-                SquareButton(Icons.Outlined.Delete, "Delete") { scope.launch { Mail.delete(m) }; onBack() }
-                SquareButton(Icons.Outlined.MarkEmailUnread, "Mark unread") { scope.launch { Mail.setSeen(m, false) }; onBack() }
+                SquareButton(Icons.Outlined.Delete, "Delete") { Mail.delete(m); onBack() }
+                SquareButton(Icons.Outlined.MarkEmailUnread, "Mark unread") { Mail.setSeen(m, false); onBack() }
                 SquareButton(if (m.flagged) Icons.Filled.Star else Icons.Outlined.StarOutline, if (m.flagged) "Unstar" else "Star", on = m.flagged) {
-                    scope.launch { Mail.setFlagged(m, !m.flagged) }
+                    Mail.setFlagged(m, !m.flagged)
                 }
             }
         },
     ) {
         if (m == null) Text("This message is no longer available.", color = MaterialTheme.colorScheme.onSurfaceVariant)
-        else Message(m, account, loaded, onReply, onForward)
+        else Message(m, account, loaded, folderKind == FolderKind.Spam, onReply, onForward)
     }
 }
 
 @Composable
 private fun ColumnScope.Message(
-    m: MailItem, account: app.onebox.data.Account?, loaded: Loaded,
+    m: MailItem, account: app.onebox.data.Account?, loaded: Loaded, spam: Boolean,
     onReply: (MailItem, String, Boolean) -> Unit, onForward: (MailItem, String) -> Unit,
 ) {
     Text(m.subject, style = MaterialTheme.typography.headlineSmall)
@@ -122,6 +119,8 @@ private fun ColumnScope.Message(
         Text(TextUtil.fullDate(m.date), Modifier.padding(start = 10.dp), style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
     }
     if (m.to.isNotBlank()) Small("To: ${m.to}", Modifier.padding(top = 10.dp), maxLines = 2)
+    // Not for spam: answering a spammer's list only tells them the address is read.
+    if (!spam) (loaded as? Loaded.Ok)?.let { UnsubscribeRow(m, it.body) }
     Spacer(Modifier.height(16.dp))
     when (val l = loaded) {
         Loaded.Loading -> LoadingLine()
@@ -140,6 +139,52 @@ private fun ColumnScope.Message(
                 if (Reply.allCc(m, listOfNotNull(account?.email, account?.username)).isNotEmpty()) LineButton("Reply all", icon = Icons.AutoMirrored.Outlined.ReplyAll) { onReply(m, l.body.plain, true) }
                 LineButton("Forward", icon = Icons.AutoMirrored.Outlined.Forward) { onForward(m, l.body.plain) }
             }
+        }
+    }
+}
+
+/** For mail from a list: leaves it with one tap and a confirmation, by the list's one-click address, an email, or its web page. */
+@Composable
+private fun UnsubscribeRow(m: MailItem, body: Body) {
+    val ctx = androidx.compose.ui.platform.LocalContext.current
+    val scope = rememberCoroutineScope()
+    val how by produceState<app.onebox.data.Unsubscribe?>(null, m.key) { value = Mail.unsubscribeOf(m, body) }
+    var asking by remember { mutableStateOf(false) }
+    var state by androidx.compose.runtime.saveable.rememberSaveable(m.key) { mutableStateOf("") }
+    val u = how ?: return
+    fun openPage() { runCatching { ctx.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(u.page)).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) } }
+    Row(Modifier.fillMaxWidth().padding(top = 6.dp), verticalAlignment = Alignment.CenterVertically) {
+        Small(
+            when (state) { "" -> "Mailing list"; "busy" -> "Unsubscribing…"; "done" -> "Asked to unsubscribe. It can take a few days."; else -> state },
+            Modifier.weight(1f), color = if (state in listOf("", "busy", "done")) MaterialTheme.colorScheme.onSurfaceVariant else MaterialTheme.colorScheme.error,
+        )
+        if (state != "busy" && state != "done") TextAction("Unsubscribe") { asking = true }
+    }
+    if (asking) {
+        val byMail = u.oneClick == null && u.mail != null
+        val site = remember(u) { Uri.parse(u.oneClick ?: u.page ?: "").host.orEmpty() }
+        PlainDialog(
+            "Unsubscribe from ${m.fromName}?", { asking = false },
+            buttons = {
+                LineButton("Cancel") { asking = false }
+                // If asking didn't work, the web page is what is left to try.
+                if (state.isNotEmpty() && u.page != null) LineButton("Open web page") { asking = false; openPage() }
+                SolidButton(if (u.oneClick == null && !byMail) "Open web page" else "Unsubscribe") {
+                    asking = false
+                    if (u.oneClick == null && !byMail) openPage() else {
+                        state = "busy"
+                        scope.launch { state = Mail.unsubscribe(m, u) ?: "done" }
+                    }
+                }
+            },
+        ) {
+            Text(
+                when {
+                    u.oneClick != null -> "Onebox asks $site to take you off this list."
+                    byMail -> "Onebox sends an email to ${u.mail!!.to} from ${Mail.account(m.accountId)?.email ?: "your account"}, asking to take you off this list."
+                    else -> "This list can only be left on its web page. It opens in your browser: $site"
+                },
+            )
         }
     }
 }

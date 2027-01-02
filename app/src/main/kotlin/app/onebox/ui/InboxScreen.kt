@@ -22,6 +22,7 @@ import androidx.compose.material.icons.outlined.Edit
 import androidx.compose.material.icons.outlined.FilterList
 import androidx.compose.material.icons.outlined.Menu
 import androidx.compose.material.icons.outlined.PersonAdd
+import androidx.compose.material.icons.outlined.Search
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
@@ -43,13 +44,12 @@ import app.onebox.data.MailItem
 import app.onebox.data.PushStatus
 import app.onebox.data.TextUtil
 import app.onebox.mail.Mail
-import kotlinx.coroutines.launch
 
 /** The main screen: the unified inbox (every account's INBOX, newest first), or a folder picked in the drawer. */
 @Composable
 fun InboxScreen(
     folder: FolderRef?,
-    onMenu: () -> Unit, onOpen: (MailItem) -> Unit, onCompose: () -> Unit, onAddAccount: () -> Unit,
+    onMenu: () -> Unit, onOpen: (MailItem) -> Unit, onCompose: () -> Unit, onAddAccount: () -> Unit, onSearch: () -> Unit = {},
 ) {
     val accounts by Mail.accounts.collectAsStateWithLifecycle()
     val inbox by Mail.inbox.collectAsStateWithLifecycle()
@@ -57,7 +57,6 @@ fun InboxScreen(
     val refreshing by Mail.refreshing.collectAsStateWithLifecycle()
     val loading by Mail.loadingFolder.collectAsStateWithLifecycle()
     val status by Mail.status.collectAsStateWithLifecycle()
-    val scope = rememberCoroutineScope()
     val byId = accounts.associateBy { it.id }
     val all = if (folder == null) inbox else lists[folder.key].orEmpty()
     // The unread filter (the button at the bottom left), like iOS Mail's. Mail you open while filtering stays in the list
@@ -71,6 +70,8 @@ fun InboxScreen(
     val unreadCount = all.count { !it.seen }
     val busy = if (folder == null) refreshing else loading == folder.key
     val multi = accounts.size > 1
+    val folders by Mail.folders.collectAsStateWithLifecycle()
+    val spam = folder != null && (folder.isUnifiedSpam || folders[folder.accountId]?.firstOrNull { it.fullName == folder.fullName }?.kind == app.onebox.data.FolderKind.Spam)
     val swipeLeft by Mail.prefs.swipeLeft.collectAsStateWithLifecycle()
     val swipeRight by Mail.prefs.swipeRight.collectAsStateWithLifecycle()
     val densityId by Mail.prefs.density.collectAsStateWithLifecycle()
@@ -83,7 +84,9 @@ fun InboxScreen(
     Column(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background)) {
         PullPage(onRefresh = { Mail.pull(folder) }, modifier = Modifier.weight(1f)) { pulled ->
             Column(Modifier.fillMaxSize()) {
-                PageHeader(folder?.label ?: "Inbox", leading = { SquareButton(Icons.Outlined.Menu, "Folders", onClick = onMenu) })
+                PageHeader(folder?.label ?: "Inbox", leading = { SquareButton(Icons.Outlined.Menu, "Folders", onClick = onMenu) }) {
+                    if (accounts.isNotEmpty()) SquareButton(Icons.Outlined.Search, "Search", onClick = onSearch)
+                }
                 // Whose folder this is.
                 if (folder != null && multi && !folder.isUnifiedSpam) byId[folder.accountId]?.let { a ->
                     AccountTag(a, Modifier.padding(start = Gutter, end = Gutter, bottom = 8.dp))
@@ -113,6 +116,7 @@ fun InboxScreen(
                                 when {
                                     busy -> "Loading…"
                                     unreadOnly -> "No unread mail."
+                                    spam -> "No spam. Hurray!"
                                     folder == null -> "Your inbox is empty."
                                     else -> "Nothing in this folder."
                                 },
@@ -185,7 +189,6 @@ private fun SwipeActions(
     m: MailItem, inInbox: Boolean, left: String, right: String,
     shape: androidx.compose.ui.graphics.Shape, content: @Composable () -> Unit,
 ) {
-    val scope = rememberCoroutineScope()
     val view = androidx.compose.ui.platform.LocalView.current
     fun effective(a: String) = if (a == "archive" && !inInbox) "none" else a
     val l = effective(left); val r = effective(right)
@@ -257,10 +260,11 @@ private fun SwipeActions(
                         when (act) {
                             "archive", "delete" -> {
                                 androidx.compose.animation.core.animate(drag, sign * width, animationSpec = androidx.compose.animation.core.tween(160)) { v, _ -> drag = v }
-                                scope.launch { if (act == "archive") Mail.archive(item) else Mail.delete(item); drag = 0f } // back in place if the server refused and the row stays
+                                if (act == "archive") Mail.archive(item) else Mail.delete(item)
+                                drag = 0f
                             }
                             else -> {
-                                if (act == "read") scope.launch { Mail.setSeen(item, !item.seen) }
+                                if (act == "read") Mail.setSeen(item, !item.seen)
                                 androidx.compose.animation.core.animate(drag, 0f, animationSpec = androidx.compose.animation.core.spring(dampingRatio = 0.7f)) { v, _ -> drag = v }
                             }
                         }

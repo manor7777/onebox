@@ -54,13 +54,14 @@ fun FolderKind.icon(): ImageVector = when (this) {
 @Composable
 fun FolderDrawer(
     accounts: List<Account>, selected: FolderRef?,
-    onSelect: (FolderRef?) -> Unit, onAddAccount: () -> Unit, onSettings: () -> Unit,
+    onSelect: (FolderRef?) -> Unit, onAddAccount: () -> Unit, onSettings: () -> Unit, onDrafts: () -> Unit = {},
 ) {
     val folders by Mail.folders.collectAsStateWithLifecycle()
     val inbox by Mail.inbox.collectAsStateWithLifecycle()
     val status by Mail.status.collectAsStateWithLifecycle()
     val lists by Mail.folderLists.collectAsStateWithLifecycle()
     val expanded by Mail.prefs.expanded.collectAsStateWithLifecycle()
+    val drafts by Mail.drafts.all.collectAsStateWithLifecycle()
     val unread = inbox.count { !it.seen }
     val line = MaterialTheme.colorScheme.outlineVariant
     Column(
@@ -76,6 +77,8 @@ fun FolderDrawer(
             style = MaterialTheme.typography.headlineSmall.copy(letterSpacing = 6.sp),
         )
         DrawerItem(Icons.Outlined.Inbox, "Inbox", selected == null, badge = unread.takeIf { it > 0 }?.toString()) { onSelect(null) }
+        // Mail you started and didn't send. Only there when there is some.
+        if (drafts.isNotEmpty()) DrawerItem(FolderKind.Drafts.icon(), "Drafts", false, badge = drafts.size.toString(), quietBadge = true, onClick = onDrafts)
         // One Spam & junk for every account, right under the inbox. Kept in sync quietly in the background (no alerts).
         if (accounts.isNotEmpty()) {
             val spamUnread = (lists[FolderRef.unifiedSpam.key].orEmpty()).count { !it.seen }

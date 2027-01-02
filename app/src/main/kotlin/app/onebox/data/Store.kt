@@ -156,6 +156,14 @@ class Prefs(ctx: Context) {
         sp.edit().putStringSet("expanded_accounts", now).apply()
     }
 
+    /** Addresses you wrote to, newest first: suggested first when you start typing one. */
+    val recipients = MutableStateFlow(sp.getString("recipients", null).orEmpty().lines().filter { it.isNotBlank() })
+    fun rememberRecipients(addresses: List<String>) {
+        val now = (addresses.map { it.trim().lowercase() }.filter { TextUtil.looksLikeEmail(it) } + recipients.value).distinct().take(200)
+        recipients.value = now
+        sp.edit().putString("recipients", now.joinToString("\n")).apply()
+    }
+
     /** Secret carried by our own notification intents, so another app can't make the exported activity open a message. */
     val launchToken: String = sp.getString("launch_token", null)
         ?: java.util.UUID.randomUUID().toString().also { sp.edit().putString("launch_token", it).apply() }

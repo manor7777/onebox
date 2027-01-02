@@ -2,19 +2,26 @@ package app.onebox.mail
 
 import android.content.Context
 import app.onebox.data.Account
+import app.onebox.data.ActionQueue
 import app.onebox.data.Attachment
 import app.onebox.data.Baseline
 import app.onebox.data.BodyCache
 import app.onebox.data.CacheFile
+import app.onebox.data.DraftStore
 import app.onebox.data.FolderInfo
 import app.onebox.data.FolderKind
 import app.onebox.data.FolderRef
 import app.onebox.data.MailItem
+import app.onebox.data.MailOp
+import app.onebox.data.MailSearch
+import app.onebox.data.PendingAction
 import app.onebox.data.Prefs
 import app.onebox.data.PushStatus
 import app.onebox.data.RetryGate
 import app.onebox.data.Store
 import app.onebox.data.TextUtil
+import app.onebox.data.Unsubscribe
+import app.onebox.push.ActionWorker
 import app.onebox.push.Notifier
 import com.sun.mail.imap.IMAPFolder
 import com.sun.mail.imap.IMAPMessage
@@ -33,6 +40,8 @@ import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
 import java.util.concurrent.ConcurrentHashMap
@@ -89,8 +98,11 @@ object Mail {
         folders.value = c.folders.filterKeys { it in ids }
         folderLists.value = c.lists.filterKeys { k -> k.substringBefore('\u0001') in ids || k.startsWith(FolderRef.UNIFIED) }
         bodies = BodyCache(java.io.File(app.cacheDir, "bodies"))
+        drafts = DraftStore(java.io.File(app.filesDir, "drafts"))
+        queue = ActionQueue(java.io.File(app.filesDir, "actions.json"))
         Thread { cleanAttachments() }.start()
         baselines.putAll(c.baselines.filterKeys { it in ids })
+        if (!queue.isEmpty()) ActionWorker.schedule(app, 0)
         scope.launch {
             var tick = 0
             while (true) {
@@ -127,6 +139,7 @@ object Mail {
 
     fun find(key: String): MailItem? =
         inbox.value.firstOrNull { it.key == key } ?: folderLists.value.values.asSequence().flatten().firstOrNull { it.key == key }
+            ?: found.value.firstOrNull { it.key == key }
 
     // ---------------------------------------------------------------- accounts
 
@@ -155,6 +168,8 @@ object Mail {
         status.update { it - id }
         baselines.remove(id)
         failedBodies.forgetAccount(id)
+        queue.forgetAccount(id)
+        found.update { l -> l.filter { it.accountId != id } }
         runCatching { bodies.removeAccount(id) }
         uiStores.remove(id)?.let { s -> scope.launch { runCatching { s.close() } } }
         Notifier.cancelAccount(id)
@@ -206,10 +221,10 @@ object Mail {
         val fetched = Imap.latest(f, a)
         val before = inboxes.value[a.id].orEmpty()
         val known = before.associateBy { it.key }
-        var items = fetched.map { it.copy(snippet = known[it.key]?.snippet) }
+        var items = queue.overlay(fetched).map { it.copy(snippet = known[it.key]?.snippet) }
         val uv = f.uidValidity
         val bl = baselines[a.id]
-        val maxUid = items.maxOfOrNull { it.uid } ?: 0L
+        val maxUid = fetched.maxOfOrNull { it.uid } ?: 0L
         val fresh = if (bl == null || bl.uidValidity != uv) emptyList() else items.filter { it.uid > bl.maxUid && !it.seen }
         val newBaseline = Baseline(uv, maxOf(if (bl?.uidValidity == uv) bl.maxUid else 0L, maxUid))
         baselines[a.id] = newBaseline
@@ -218,7 +233,8 @@ object Mail {
         val freshKeys = fresh.map { it.key }.toSet()
         items = withSnippets(a, f, items, limit = 25, maxDownloads = 5) { it.key in freshKeys }
         val changed = items != before
-        if (changed) inboxes.update { m -> if (alive(a)) m + (a.id to items) else m }
+        // Laid over once more: something may have been archived while the previews were downloading.
+        if (changed) inboxes.update { m -> if (alive(a)) m + (a.id to queue.overlay(items)) else m }
         // The baseline is what stops old mail being notified twice, so it is saved at once; the lists can wait a moment.
         if (bl != newBaseline) persistNow() else if (changed) persist()
         val byKey = items.associateBy { it.key }
@@ -226,6 +242,7 @@ object Mail {
         Notifier.dropStale(a.id, items)
         syncSpamQuietly()
         prefetchBodies(a)
+        if (queue.due().isNotEmpty()) scope.launch { carryOut() } // the server can be reached again
     }
 
     fun isReady() = ::app.isInitialized
@@ -283,7 +300,7 @@ object Mail {
                 val items = Imap.latest(f, a).map { it.copy(snippet = known[it.key]?.snippet) }
                 withSnippets(a, f, items, limit = 25)
             }
-            folderLists.update { it + (ref.key to list) }
+            folderLists.update { it + (ref.key to queue.overlay(list)) }
             true
         } catch (e: Exception) {
             messages.tryEmit(Imap.friendly(e))
@@ -329,7 +346,7 @@ object Mail {
                         .getOrDefault(known.values.filter { it.accountId == a.id })
                 }
             }.awaitAll()
-            folderLists.update { it + (ref.key to parts.flatten().sortedByDescending { m -> m.date }) }
+            folderLists.update { it + (ref.key to queue.overlay(parts.flatten()).sortedByDescending { m -> m.date }) }
             !failed.get()
         } finally {
             if (!quiet) loadingFolder.value = null
@@ -347,7 +364,7 @@ object Mail {
         val a = account(item.accountId) ?: error("Account removed")
         val cached = bodies.get(a.id, item.key)
         val body = if (cached != null) {
-            if (!item.seen) scope.launch { runCatching { markSeenOnServer(a, item) }.onFailure { messages.tryEmit(Imap.friendly(it)) } }
+            if (!item.seen) enqueue(item.key, MailOp.Read, item)
             cached
         } else {
             withFolder(a, item.folder, Folder.READ_WRITE) { _, f ->
@@ -383,10 +400,6 @@ object Mail {
     private fun cleanAttachments() = runCatching {
         val cutoff = System.currentTimeMillis() - 24 * 3600_000L
         java.io.File(app.cacheDir, "attachments").listFiles()?.forEach { d -> if (d.lastModified() < cutoff) d.deleteRecursively() }
-    }
-
-    private fun markSeenOnServer(a: Account, item: MailItem) = withFolder(a, item.folder, Folder.READ_WRITE) { _, f ->
-        f.getMessageByUID(item.uid)?.setFlag(Flags.Flag.SEEN, true)
     }
 
     // ---------------------------------------------------------------- offline cache
@@ -492,12 +505,14 @@ object Mail {
     private fun patch(key: String, fn: (MailItem) -> MailItem) {
         inboxes.update { m -> m.mapValues { (_, l) -> l.map { if (it.key == key) fn(it) else it } } }
         folderLists.update { m -> m.mapValues { (_, l) -> l.map { if (it.key == key) fn(it) else it } } }
+        found.update { l -> l.map { if (it.key == key) fn(it) else it } }
         scope.launch { persist() }
     }
 
     private fun drop(key: String) {
         inboxes.update { m -> m.mapValues { (_, l) -> l.filter { it.key != key } } }
         folderLists.update { m -> m.mapValues { (_, l) -> l.filter { it.key != key } } }
+        found.update { l -> l.filter { it.key != key } }
         Notifier.cancel(key)
         scope.launch { persist() }
     }
@@ -508,60 +523,196 @@ object Mail {
         return null
     }
 
-    /** Runs an IMAP action on one message; the list is updated first and resynced if the action fails. */
-    private suspend fun act(item: MailItem, optimistic: () -> Unit, block: (IMAPStore, IMAPFolder, Message) -> Unit): Boolean = withContext(Dispatchers.IO) {
-        val a = account(item.accountId) ?: return@withContext false
-        optimistic()
-        try {
-            withFolder(a, item.folder, Folder.READ_WRITE) { s, f ->
-                val m = f.getMessageByUID(item.uid) ?: return@withFolder
-                block(s, f, m)
-            }
-            true
-        } catch (e: Exception) {
-            messages.tryEmit(Imap.friendly(e))
-            // Put back whatever the optimistic update removed: the inbox, and the folder list (and Spam) it was shown in.
-            runCatching { refreshAccount(a, notify = true) }
-            if (!item.folder.equals("INBOX", true)) {
-                runCatching { loadFolder(FolderRef(a.id, item.folder, item.folder)) }
-                if (folders.value[a.id]?.firstOrNull { it.fullName == item.folder }?.kind == FolderKind.Spam)
-                    runCatching { loadUnifiedSpam(FolderRef.unifiedSpam, quiet = true) }
-            }
-            false
+    // ---------------------------------------------------------------- actions: shown at once, done on the server when it can be reached
+
+    private lateinit var queue: ActionQueue
+    /** Unsent mail kept on this phone. */
+    lateinit var drafts: DraftStore; private set
+
+    /** How long an archived or deleted message waits before the server is told, so it can be undone. */
+    const val UNDO_MS = 5_000L
+
+    /** What the Undo bar offers to take back. */
+    class UndoOffer(val label: String, val undo: () -> Unit)
+    val undo = MutableStateFlow<UndoOffer?>(null)
+
+    /** Shows the change in every list now and queues it for the server. With [undoable] it first waits [UNDO_MS]. */
+    private fun enqueue(key: String, op: MailOp, item: MailItem?, undoable: Boolean = false): PendingAction {
+        val wait = if (undoable) UNDO_MS + 500 else 0L
+        val p = queue.add(key, op, item, wait)
+        when (op) {
+            MailOp.Archive, MailOp.Delete, MailOp.NotSpam -> drop(key)
+            MailOp.Read -> { patch(key) { it.copy(seen = true) }; Notifier.cancel(key) }
+            MailOp.Unread -> patch(key) { it.copy(seen = false) }
+            MailOp.Star -> patch(key) { it.copy(flagged = true) }
+            MailOp.Unstar -> patch(key) { it.copy(flagged = false) }
+        }
+        // Done from here when its time comes; the worker is for when that fails or the app is gone by then.
+        scope.launch { delay(wait); carryOut() }
+        ActionWorker.schedule(app, if (undoable) wait + 1_000 else 0)
+        return p
+    }
+
+    private fun remove(item: MailItem, op: MailOp, label: String) {
+        val wasFound = found.value.any { it.key == item.key }
+        val p = enqueue(item.key, op, item, undoable = true)
+        undo.value = UndoOffer(label) {
+            if (!queue.undo(p)) messages.tryEmit("Too late to undo")
+            else { putBack(item); if (wasFound) found.update { MailSearch.merge(it, listOf(item)) } }
         }
     }
 
-    /** Gmail: out of the inbox into All mail. Elsewhere: into the Archive folder (created if there is none). */
-    suspend fun archive(item: MailItem) = act(item, { drop(item.key) }) { s, f, m ->
-        val a = account(item.accountId)!!
-        val dest = (if (a.isGmail) folderOf(a, s, FolderKind.All, FolderKind.Archive) else folderOf(a, s, FolderKind.Archive))
-            ?.let { s.getFolder(it.fullName) }
-            ?: s.getFolder("Archive").also { if (!it.exists()) it.create(Folder.HOLDS_MESSAGES); folders.update { m2 -> m2 - a.id } }
-        if (dest.fullName == f.fullName) return@act
-        Imap.move(f, arrayOf(m), dest)
+    /** Shows a message again in the lists of the folder it is in. */
+    private fun putBack(item: MailItem) {
+        if (account(item.accountId) == null) return
+        fun List<MailItem>.with() = MailSearch.merge(this, listOf(item))
+        if (item.folder.equals("INBOX", true)) inboxes.update { it + (item.accountId to it[item.accountId].orEmpty().with()) }
+        val spam = folders.value[item.accountId]?.firstOrNull { it.fullName == item.folder }?.kind == FolderKind.Spam
+        folderLists.update { m -> m.mapValues { (k, l) -> if (k == FolderRef(item.accountId, item.folder, "").key || spam && k == FolderRef.unifiedSpam.key) l.with() else l } }
+        persist()
     }
 
+    private val carrying = Mutex()
+
+    /**
+     * Carries out every queued action whose time has come. Actions wait for the next try while their server can't be reached; one
+     * that the server refuses is dropped and the message put back. True if nothing that is due is left.
+     */
+    suspend fun carryOut(): Boolean = withContext(Dispatchers.IO) {
+        carrying.withLock {
+            val unreachable = HashSet<String>()
+            for (p in queue.due()) {
+                val a = MailItem.parseKey(p.key)?.let { account(it.first) }
+                if (a != null && a.id in unreachable) continue
+                if (!queue.begin(p)) continue
+                if (a == null) { queue.finish(p, ok = false); continue }
+                try {
+                    perform(a, p)
+                    queue.finish(p, ok = true)
+                } catch (e: Exception) {
+                    // After three days it is more honest to show the message again than to keep pretending.
+                    if (Imap.isConnectionProblem(e) && System.currentTimeMillis() - p.createdAt < 3 * 24 * 3600_000L) {
+                        queue.postpone(p)
+                        unreachable += a.id
+                        continue
+                    }
+                    queue.finish(p, ok = false)
+                    messages.tryEmit(Imap.friendly(e))
+                    p.item?.let { item -> if (p.op.removes) putBack(item) else patch(p.key) { it.copy(seen = item.seen, flagged = item.flagged) } }
+                }
+            }
+            queue.due().isEmpty()
+        }
+    }
+
+    private fun perform(a: Account, p: PendingAction) {
+        val (_, folder, uid) = MailItem.parseKey(p.key) ?: return
+        withFolder(a, folder, Folder.READ_WRITE) { s, f ->
+            val m = f.getMessageByUID(uid) ?: return@withFolder // already moved or deleted elsewhere
+            when (p.op) {
+                // Gmail: out of the inbox into All mail. Elsewhere: into the Archive folder (created if there is none).
+                MailOp.Archive -> {
+                    val dest = (if (a.isGmail) folderOf(a, s, FolderKind.All, FolderKind.Archive) else folderOf(a, s, FolderKind.Archive))
+                        ?.let { s.getFolder(it.fullName) }
+                        ?: s.getFolder("Archive").also { if (!it.exists()) it.create(Folder.HOLDS_MESSAGES); folders.update { l -> l - a.id } }
+                    if (dest.fullName != f.fullName) Imap.move(f, arrayOf(m), dest)
+                }
+                // To Trash; in Trash (or with no Trash folder) it is deleted for good.
+                MailOp.Delete -> {
+                    val trash = folderOf(a, s, FolderKind.Trash)
+                    if (trash == null || trash.fullName == f.fullName) {
+                        m.setFlag(Flags.Flag.DELETED, true)
+                        Imap.expunge(f, arrayOf(m))
+                    } else Imap.move(f, arrayOf(m), s.getFolder(trash.fullName))
+                }
+                MailOp.NotSpam -> Imap.move(f, arrayOf(m), s.getFolder("INBOX"))
+                MailOp.Read, MailOp.Unread -> m.setFlag(Flags.Flag.SEEN, p.op == MailOp.Read)
+                MailOp.Star, MailOp.Unstar -> m.setFlag(Flags.Flag.FLAGGED, p.op == MailOp.Star)
+            }
+        }
+    }
+
+    fun archive(item: MailItem) = remove(item, MailOp.Archive, "Archived")
+    fun delete(item: MailItem) = remove(item, MailOp.Delete, "Deleted")
     /** Out of Spam/Junk and back into the account's inbox. */
-    suspend fun notSpam(item: MailItem) = act(item, { drop(item.key) }) { s, f, m ->
-        Imap.move(f, arrayOf(m), s.getFolder("INBOX"))
+    fun notSpam(item: MailItem) = remove(item, MailOp.NotSpam, "Moved to the inbox")
+    fun setSeen(item: MailItem, seen: Boolean) { enqueue(item.key, if (seen) MailOp.Read else MailOp.Unread, item) }
+    fun setFlagged(item: MailItem, flagged: Boolean) { enqueue(item.key, if (flagged) MailOp.Star else MailOp.Unstar, item) }
+
+    /** A notification's button, which only has the key. There is nothing on screen to undo it with, so it doesn't wait. */
+    fun fromNotification(key: String, op: MailOp) { enqueue(key, op, find(key)) }
+
+    // ---------------------------------------------------------------- search
+
+    /** What the last search found, newest first. */
+    val found = MutableStateFlow<List<MailItem>>(emptyList())
+
+    /** What is on the phone already, at once and without a connection: [ref]'s list, every inbox when null, or every list. */
+    fun searchHere(ref: FolderRef?, query: String, everywhere: Boolean): List<MailItem> {
+        val words = MailSearch.words(query)
+        val lists = when {
+            everywhere -> (inbox.value + folderLists.value.values.flatten()).filter { ref == null || ref.isUnifiedSpam || it.accountId == ref.accountId }
+            ref == null -> inbox.value
+            else -> folderLists.value[ref.key].orEmpty() + if (ref.fullName.equals("INBOX", true)) inboxes.value[ref.accountId].orEmpty() else emptyList()
+        }
+        return MailSearch.merge(lists.filter { MailSearch.matches(it, words) }, emptyList())
     }
 
-    /** To Trash; in Trash (or with no Trash folder) it is deleted for good. */
-    suspend fun delete(item: MailItem) = act(item, { drop(item.key) }) { s, f, m ->
-        val a = account(item.accountId)!!
-        val trash = folderOf(a, s, FolderKind.Trash)
-        if (trash == null || trash.fullName == f.fullName) {
-            m.setFlag(Flags.Flag.DELETED, true)
-            Imap.expunge(f, arrayOf(m))
-        } else Imap.move(f, arrayOf(m), s.getFolder(trash.fullName))
+    /**
+     * Asks the mail servers: [ref]'s folder, or every account's inbox when null. [everywhere] also looks through archived and sent
+     * mail (on Gmail, All mail has both). Each account answers on a connection of its own. Returns what was found, and an error
+     * sentence if an account couldn't be searched.
+     */
+    suspend fun searchServers(ref: FolderRef?, query: String, everywhere: Boolean): Pair<List<MailItem>, String?> = withContext(Dispatchers.IO) {
+        val words = MailSearch.words(query)
+        val error = java.util.concurrent.atomic.AtomicReference<String?>(null)
+        val hits = accounts.value.filter { ref == null || ref.isUnifiedSpam || it.id == ref.accountId }.map { a ->
+            async {
+                runCatching {
+                    val s = Imap.connect(a, password(a))
+                    try {
+                        val names = when {
+                            everywhere && a.isGmail -> listOfNotNull(folderOf(a, s, FolderKind.All)?.fullName ?: "INBOX")
+                            everywhere -> listOf("INBOX") + listOfNotNull(folderOf(a, s, FolderKind.Archive)?.fullName, folderOf(a, s, FolderKind.Sent)?.fullName)
+                            ref == null -> listOf("INBOX")
+                            ref.isUnifiedSpam -> listOfNotNull(folderOf(a, s, FolderKind.Spam)?.fullName)
+                            else -> listOf(ref.fullName)
+                        }
+                        names.flatMap { n ->
+                            val f = s.getFolder(n) as IMAPFolder
+                            f.open(Folder.READ_ONLY)
+                            try { Imap.search(f, a, words) } finally { runCatching { f.close(false) } }
+                        }
+                    } finally { runCatching { s.close() } }
+                }.onFailure { error.set("${a.email}: ${Imap.friendly(it)}") }.getOrDefault(emptyList())
+            }
+        }.awaitAll().flatten()
+        queue.overlay(hits).map { m -> m.copy(snippet = find(m.key)?.snippet ?: bodies.get(m.accountId, m.key)?.let { TextUtil.snippet(it.plain) }) } to error.get()
     }
 
-    suspend fun setSeen(item: MailItem, seen: Boolean) = act(item, { patch(item.key) { it.copy(seen = seen) }; if (seen) Notifier.cancel(item.key) }) { _, _, m ->
-        m.setFlag(Flags.Flag.SEEN, seen)
+    // ---------------------------------------------------------------- mailing lists
+
+    /** How to unsubscribe from the list that sent [item], or null. Messages stored by an older version are looked up once. */
+    suspend fun unsubscribeOf(item: MailItem, body: Body): Unsubscribe? = withContext(Dispatchers.IO) {
+        if (body.unsubscribe != null) return@withContext Unsubscribe.parse(body.unsubscribe, body.unsubscribePost)
+        val a = account(item.accountId) ?: return@withContext null
+        runCatching {
+            val (h, post) = withFolder(a, item.folder, Folder.READ_ONLY) { _, f -> f.getMessageByUID(item.uid)?.let(Imap::unsubscribeHeaders) } ?: return@runCatching null
+            bodies.put(a.id, item.key, body.copy(unsubscribe = h, unsubscribePost = post))
+            Unsubscribe.parse(h, post)
+        }.getOrNull()
     }
 
-    suspend fun setFlagged(item: MailItem, flagged: Boolean) = act(item, { patch(item.key) { it.copy(flagged = flagged) } }) { _, _, m ->
-        m.setFlag(Flags.Flag.FLAGGED, flagged)
+    /** Unsubscribes without leaving the app: the list's one-click address, else its email. An error sentence, or null if it was asked. */
+    suspend fun unsubscribe(item: MailItem, u: Unsubscribe): String? = withContext(Dispatchers.IO) {
+        if (u.oneClick != null) {
+            val ok = runCatching { Unsubscribe.post(u.oneClick) }.getOrDefault(false)
+            if (ok) return@withContext null
+            if (u.mail == null) return@withContext "The sender's server didn't accept it."
+        }
+        val a = account(item.accountId) ?: return@withContext "Account removed"
+        val m = u.mail ?: return@withContext "This list can only be left on its web page."
+        send(a, m.to, "", m.subject, m.body, null, remember = false)
     }
 
     /**
@@ -570,12 +721,13 @@ object Mail {
      */
     suspend fun send(
         a: Account, to: String, cc: String, subject: String, text: String, inReplyTo: String?, references: String? = null,
-        html: String? = null, attachments: List<OutAttachment> = emptyList(),
+        html: String? = null, attachments: List<OutAttachment> = emptyList(), remember: Boolean = true,
     ): String? = withContext(Dispatchers.IO) {
         try {
             val pw = password(a)
             val msg = Imap.buildMessage(a, to, cc, subject, text, inReplyTo, references, html, attachments)
             Imap.send(a, pw, msg)
+            if (remember) prefs.rememberRecipients(msg.allRecipients.orEmpty().mapNotNull { (it as? javax.mail.internet.InternetAddress)?.address })
             if (!a.serverSavesSent) runCatching {
                 withStore(a) { s ->
                     val sent = folderOf(a, s, FolderKind.Sent) ?: return@withStore

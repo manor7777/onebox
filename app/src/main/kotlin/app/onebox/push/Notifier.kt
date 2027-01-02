@@ -243,25 +243,22 @@ class NotificationActions : BroadcastReceiver() {
         if (intent.action == REPLY) {
             val text = androidx.core.app.RemoteInput.getResultsFromIntent(intent)?.getCharSequence(Notifier.KEY_REPLY)?.toString()?.trim()
             if (text.isNullOrEmpty()) { Notifier.cancel(key); return }
-            enqueue<ReplyWorker>(context, "key" to key, "text" to text)
+            // Sending can take a while (look the message up, SMTP, save to Sent), longer than a broadcast may run: hand it to WorkManager.
+            val req = androidx.work.OneTimeWorkRequestBuilder<ReplyWorker>()
+                .setInputData(androidx.work.workDataOf("key" to key, "text" to text))
+                .setConstraints(online)
+                .setExpedited(androidx.work.OutOfQuotaPolicy.RUN_AS_NON_EXPEDITED_WORK_REQUEST)
+                .build()
+            androidx.work.WorkManager.getInstance(context).enqueue(req)
             return
         }
         Notifier.cancel(key)
-        enqueue<ActionWorker>(context, "key" to key, "action" to intent.action)
-    }
-
-    /**
-     * Mail work must never run inside the broadcast, not even with goAsync(): Android shows "isn't responding" if a
-     * broadcast takes more than about 10 seconds, and on a bad connection signing in alone can take longer. WorkManager
-     * has no such limit, and waits for a connection when there is none.
-     */
-    private inline fun <reified W : androidx.work.ListenableWorker> enqueue(context: Context, vararg data: Pair<String, Any?>) {
-        val req = androidx.work.OneTimeWorkRequestBuilder<W>()
-            .setInputData(androidx.work.workDataOf(*data))
-            .setConstraints(androidx.work.Constraints.Builder().setRequiredNetworkType(androidx.work.NetworkType.CONNECTED).build())
-            .setExpedited(androidx.work.OutOfQuotaPolicy.RUN_AS_NON_EXPEDITED_WORK_REQUEST)
-            .build()
-        androidx.work.WorkManager.getInstance(context).enqueue(req)
+        // Only queued here. Mail work must never run inside the broadcast, not even with goAsync(): Android shows "isn't responding" if
+        // a broadcast takes more than about 10 seconds, and on a bad connection signing in alone can take longer.
+        when (intent.action) {
+            ARCHIVE -> Mail.fromNotification(key, app.onebox.data.MailOp.Archive)
+            READ -> Mail.fromNotification(key, app.onebox.data.MailOp.Read)
+        }
     }
 
     companion object {
@@ -271,18 +268,28 @@ class NotificationActions : BroadcastReceiver() {
     }
 }
 
-/** Archives a message or marks it read, from a notification's buttons. Tries again a few times if the connection fails. */
+private val online = androidx.work.Constraints.Builder().setRequiredNetworkType(androidx.work.NetworkType.CONNECTED).build()
+
+/**
+ * Tells the servers about queued actions (archive, read, star...) once there is a connection, also if the app was closed
+ * meanwhile, and keeps trying while a server can't be reached.
+ */
 class ActionWorker(ctx: Context, params: androidx.work.WorkerParameters) : androidx.work.CoroutineWorker(ctx, params) {
     override suspend fun doWork(): Result {
         Mail.init(applicationContext)
-        val key = inputData.getString("key") ?: return Result.failure()
-        val item = Mail.byKey(key)
-        val ok = item != null && when (inputData.getString("action")) {
-            NotificationActions.ARCHIVE -> Mail.archive(item)
-            NotificationActions.READ -> Mail.setSeen(item, true)
-            else -> return Result.failure()
+        return if (Mail.carryOut()) Result.success() else Result.retry()
+    }
+
+    companion object {
+        /** One worker for the whole queue; asking again starts its waiting over. */
+        fun schedule(ctx: Context, delayMs: Long) {
+            val req = androidx.work.OneTimeWorkRequestBuilder<ActionWorker>().setConstraints(online).apply {
+                // Android doesn't allow both.
+                if (delayMs > 0) setInitialDelay(delayMs, java.util.concurrent.TimeUnit.MILLISECONDS)
+                else setExpedited(androidx.work.OutOfQuotaPolicy.RUN_AS_NON_EXPEDITED_WORK_REQUEST)
+            }.build()
+            runCatching { androidx.work.WorkManager.getInstance(ctx).enqueueUniqueWork("actions", androidx.work.ExistingWorkPolicy.REPLACE, req) }
         }
-        return if (ok) Result.success() else if (runAttemptCount < 4) Result.retry() else Result.failure()
     }
 }
 

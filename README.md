@@ -54,13 +54,13 @@ A connection to each mail server stays open (IMAP `IDLE`), so the server tells O
 <td valign="top">
 
 ### 🔔 Gmail-style notifications
-High-priority alerts with sound, vibration and a pop-up, also while the app is open. Sender picture, subject and preview, with **Mark as read**, **Archive** and an inline **Reply** that sends straight from the notification (as background work, so it still goes out if you leave it a moment). On a bad connection, or none, the buttons wait for the network and try again. Several mails bundle into one summary. The lock screen only shows "New email".
+High-priority alerts with sound, vibration and a pop-up, also while the app is open. Sender picture, subject and preview, with **Mark as read**, **Archive** and an inline **Reply** that sends straight from the notification (as background work, so it still goes out if you leave it a moment). Several mails bundle into one summary. The lock screen only shows "New email".
 
 </td>
 <td valign="top">
 
 ### 🍔 Menu with folders
-A flat side menu: the unified **Inbox**, a unified **Spam &amp; junk** (every account's Spam or Junk folder, with *Not spam*), then one line per account. Tap an account to open its Inbox, Sent, Drafts, Starred, All mail / Archive, Trash and your own labels. The menu remembers what you opened.
+A flat side menu: the unified **Inbox**, a unified **Spam &amp; junk** (every account's Spam or Junk folder, with *Not spam*), then one line per account. Tap an account to open its Inbox, Sent, Drafts, Starred, All mail / Archive, Trash and your own labels. The menu remembers what you opened. **Drafts** joins the top of the menu whenever there is unsent mail.
 
 </td>
 </tr>
@@ -68,13 +68,41 @@ A flat side menu: the unified **Inbox**, a unified **Spam &amp; junk** (every ac
 <td valign="top">
 
 ### 👆 Swipes that mean it
-Choose what each direction does: mark read/unread, archive, delete or nothing. A swipe only acts past 40% of the row, with a haptic tick and a growing icon. Quick flicks do nothing, and letting go early springs back.
+Choose what each direction does: mark read/unread, archive, delete or nothing. A swipe only acts past 40% of the row, with a haptic tick and a growing icon. Quick flicks do nothing, and letting go early springs back. Archiving and deleting can be **undone** for five seconds.
 
 </td>
 <td valign="top">
 
 ### 🗂️ Offline cache
 Lists show instantly, then refresh quietly. The newest 10 messages per account are stored first, then up to 10 / 25 / 50 / 100 / 200 (your choice) in the background. Text read for list previews (also in other folders and Spam) is kept too, so opening a message is instant and works offline. A message that fails to download is left for an hour before it is tried again. Attachments are listed (name and size) but only downloaded when you open or save one.
+
+</td>
+</tr>
+<tr>
+<td valign="top">
+
+### 🔎 Search
+In the unified inbox and in every folder. Matches on the phone show as you type; **Search** also asks the mail servers, so old mail is found without being stored. *All mail* looks through archived and sent mail too.
+
+</td>
+<td valign="top">
+
+### 📶 Made for bad connections
+Archive, delete, star and read or unread show at once and are saved on the phone until the server has been told, even if you close the app, also from a notification. What you write is saved as you go: close it, lose the connection or turn the phone, and it is in **Drafts** (on this phone only).
+
+</td>
+</tr>
+<tr>
+<td valign="top">
+
+### 📭 Unsubscribe
+Newsletters that say how to leave them get an **Unsubscribe** button. After you confirm, Onebox asks the sender's server or sends the unsubscribe email for you; where neither is offered it opens the list's web page. Never shown in spam.
+
+</td>
+<td valign="top">
+
+### ✍️ Address suggestions
+Type two letters in *To* or *Cc* to pick from people in your mail, those you wrote to first. Worked out on the phone, without the contacts permission.
 
 </td>
 </tr>

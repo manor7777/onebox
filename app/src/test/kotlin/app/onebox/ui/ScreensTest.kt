@@ -3,6 +3,7 @@ package app.onebox.ui
 import android.graphics.Bitmap
 import android.graphics.Canvas
 import androidx.activity.ComponentActivity
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
@@ -12,6 +13,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.toArgb
@@ -19,6 +21,8 @@ import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.onAllNodesWithText
+import androidx.compose.ui.test.onAllNodesWithContentDescription
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performTextInput
@@ -32,6 +36,7 @@ import app.onebox.data.FolderKind
 import app.onebox.data.FolderRef
 import app.onebox.data.MailItem
 import app.onebox.data.PushStatus
+import app.onebox.data.SavedDraft
 import app.onebox.mail.Body
 import app.onebox.mail.Mail
 import kotlinx.serialization.json.Json
@@ -181,6 +186,92 @@ class ScreensTest {
         save("settings-appearance")
     }
 
+    // ---- drafts, undo, search, suggestions, unsubscribe
+
+    @Test fun draftsAreInTheMenuOnlyWhenThereAreSome() {
+        Mail.drafts.all.value.forEach { Mail.drafts.delete(it.id) }
+        var opened = 0
+        draw("menu-drafts") { Row { FolderDrawer(Mail.accounts.value, null, {}, {}, {}, { opened++ }) } }
+        fun inMenu() = rule.onAllNodesWithText("Drafts").fetchSemanticsNodes().size
+        val before = inMenu() // an open account has a Drafts folder of its own
+        Mail.drafts.save(SavedDraft("d1", home.id, "maya@example.com", subject = "Friday", html = "<div>See you at seven</div>", updatedAt = now))
+        rule.waitForIdle(); save("menu-drafts")
+        assertEquals(before + 1, inMenu())
+        rule.onAllNodesWithText("Drafts")[0].performClick(); assertEquals(1, opened)
+        Mail.drafts.delete("d1")
+    }
+
+    @Test fun drafts() {
+        Mail.drafts.save(SavedDraft("d1", home.id, "maya@example.com, ", subject = "Friday", html = "<div>See you at seven</div>", updatedAt = now))
+        Mail.drafts.save(SavedDraft("d2", work.id, html = "<div>Notes for the launch</div>", updatedAt = now - 1000))
+        val opened = mutableListOf<String>()
+        draw("drafts") { DraftsScreen({}, { opened += it.id }) }
+        rule.onNodeWithText("Friday").performClick(); assertEquals(listOf("d1"), opened)
+        rule.onAllNodesWithContentDescription("Delete draft")[0].performClick()
+        rule.onNodeWithText("Delete").performClick()
+        rule.onNodeWithText("Friday").assertDoesNotExist()
+        assertEquals(listOf("d2"), Mail.drafts.all.value.map { it.id }); Mail.drafts.delete("d2")
+    }
+
+    @Test fun closingAMessageKeepsIt() {
+        var closed = 0
+        draw("compose-suggestions") { ComposeScreen(Draft(id = "c1")) { closed++ } }
+        rule.onNodeWithText("Subject").performTextInput("Lunch")
+        rule.onNodeWithText("To").performTextInput("may")
+        rule.waitUntil(5000) { rule.onAllNodesWithText("maya.chen@example.com").fetchSemanticsNodes().isNotEmpty() }
+        save("compose-suggestions")
+        rule.onNodeWithText("maya.chen@example.com").performClick()
+        rule.onNodeWithText("maya.chen@example.com, ").assertIsDisplayed()
+        rule.onNodeWithContentDescription("Close and keep as a draft").performClick()
+        rule.waitUntil(8000) { rule.mainClock.advanceTimeBy(500); closed == 1 }
+        val d = Mail.drafts.get("c1")!!
+        assertEquals("Lunch", d.subject); assertEquals("maya.chen@example.com, ", d.to)
+        Mail.drafts.delete("c1")
+    }
+
+    @Test fun aMessageYouDidNotTouchIsNotKept() {
+        var closed = 0
+        rule.setContent { OneboxTheme { ComposeScreen(Draft(to = "maya@example.com", subject = "Re: Hi", body = "> quoted", id = "c2")) { closed++ } } }
+        rule.onNodeWithContentDescription("Close and keep as a draft").performClick()
+        rule.waitUntil(8000) { rule.mainClock.advanceTimeBy(500); closed == 1 }
+        assertEquals(null, Mail.drafts.get("c2"))
+    }
+
+    @Test fun archivingCanBeUndone() {
+        draw("undo") { Box(Modifier.fillMaxSize()) { Inbox(); UndoBar(Modifier.align(Alignment.BottomCenter)) } }
+        val item = Mail.inbox.value.first { it.subject == "Dinner on Friday?" }
+        rule.mainClock.autoAdvance = false
+        rule.runOnUiThread { Mail.archive(item) }
+        rule.waitUntil(3000) { rule.mainClock.advanceTimeByFrame(); rule.onAllNodesWithText("Dinner on Friday?").fetchSemanticsNodes().isEmpty() && rule.onAllNodesWithText("Archived").fetchSemanticsNodes().isNotEmpty() }
+        save("undo")
+        rule.onNodeWithText("Undo").performClick()
+        rule.waitUntil(3000) { rule.mainClock.advanceTimeByFrame(); rule.onAllNodesWithText("Dinner on Friday?").fetchSemanticsNodes().isNotEmpty() }
+        rule.onNodeWithText("Undo").assertDoesNotExist()
+    }
+
+    @Test fun search() {
+        val state = SearchState(null)
+        val opened = mutableListOf<String>()
+        draw("search") { SearchScreen(state, {}, { opened += it.subject }) }
+        rule.onNodeWithText("Name, subject or words").performTextInput("maya dinner")
+        rule.onNodeWithText("Dinner on Friday?").assertIsDisplayed()
+        rule.onNodeWithText("Weekend forecast").assertDoesNotExist()
+        save("search")
+        rule.onNodeWithText("Dinner on Friday?").performClick(); assertEquals(listOf("Dinner on Friday?"), opened)
+    }
+
+    @Test fun noSpam() { draw("no-spam") { Inbox(FolderRef.unifiedSpam) }; rule.waitUntil(20_000) { rule.onAllNodesWithText("No spam. Hurray!").fetchSemanticsNodes().isNotEmpty() }; save("no-spam") }
+
+    @Test fun mailingListsCanBeLeft() {
+        Mail.bodies.put(home.id, MailItem.keyOf(home.id, "INBOX", 7), Body(null, "Five stories", emptyList(), "", "<https://lists.example.com/u>", "List-Unsubscribe=One-Click"))
+        draw("unsubscribe", "light") { MessageScreen(MailItem.keyOf(home.id, "INBOX", 7), {}, { _, _, _ -> }, { _, _ -> }) }
+        rule.waitUntil(5000) { rule.onAllNodesWithText("Unsubscribe").fetchSemanticsNodes().isNotEmpty() }
+        save("unsubscribe")
+        rule.onNodeWithText("Unsubscribe").performClick()
+        rule.onNodeWithText("Onebox asks lists.example.com to take you off this list.").assertIsDisplayed()
+        rule.onNodeWithText("Cancel").performClick()
+    }
+
     private fun trust(n: Int) {
         Mail.prefs.trustedSenders.value.forEach { Mail.prefs.setTrusted(it, false) }
         (1..n).forEach { Mail.prefs.setTrusted("news$it@example.com", true) }
@@ -192,16 +283,18 @@ class ScreensTest {
         rule.onNodeWithText("news7@example.com").assertDoesNotExist()
         rule.onNodeWithText("Allowed senders").performScrollTo()
         save("settings-images")
+        // Opened with a short list, which has no search: Robolectric never goes idle with any text field in a dialog.
+        trust(5)
         rule.onNodeWithText("Allowed senders").performClick()
-        rule.onNodeWithContentDescription("Remove news10@example.com").performClick()
-        rule.onNodeWithText("news10@example.com").assertDoesNotExist()
-        assertEquals(29, Mail.prefs.trustedSenders.value.size)
+        rule.onNodeWithContentDescription("Remove news2@example.com").performClick()
+        rule.onNodeWithText("news2@example.com").assertDoesNotExist()
+        assertEquals(4, Mail.prefs.trustedSenders.value.size)
         rule.onNodeWithText("Done").performClick()
-        rule.onNodeWithText("Images always show for 29 senders").assertIsDisplayed()
+        rule.onNodeWithText("Images always show for 4 senders").assertIsDisplayed()
         trust(0)
     }
 
-    /** Outside its dialog: Robolectric never goes idle once a text field inside a dialog has the focus. */
+    /** Outside its dialog, for the reason above. */
     @Test fun allowedSendersCanBeSearched() {
         trust(30)
         draw("allowed-senders", "light") { AllowedSenders() }
