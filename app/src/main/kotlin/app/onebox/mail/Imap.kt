@@ -41,8 +41,9 @@ data class Body(
     /** The List-Unsubscribe and List-Unsubscribe-Post headers ("" = the message has none, null = not looked up yet). */
     val unsubscribe: String? = null, val unsubscribePost: String = "",
 ) {
-    /** The text part, unless it is markup junk some senders auto-generate (CSS, Outlook XML): then the HTML as text. */
-    val plain: String get() = text?.takeUnless { html != null && TextUtil.looksLikeMarkup(it) } ?: html?.let(TextUtil::htmlToText) ?: text.orEmpty()
+    /** The text part, unless it is markup junk some senders auto-generate (CSS, Outlook XML) or only says to look at the HTML: then the HTML as text. */
+    val plain: String get() = text?.takeUnless { html != null && (TextUtil.looksLikeMarkup(it) || TextUtil.isStandIn(it)) }
+        ?: html?.let(TextUtil::htmlToText)?.takeIf { it.isNotBlank() || text.isNullOrBlank() } ?: text.orEmpty()
 }
 
 /** A file to send with a message: its bytes are already read. */
@@ -214,6 +215,16 @@ object Imap {
         if (msgs.isEmpty()) return emptyList()
         folder.fetch(msgs, listProfile)
         return msgs.mapNotNull { runCatching { item(a, folder, it as IMAPMessage) }.getOrNull() }.sortedByDescending { it.date }
+    }
+
+    /** The newest [count] messages of an open folder from exactly [address]. */
+    fun from(folder: IMAPFolder, a: Account, address: String, count: Int): List<MailItem> {
+        if (address.isBlank() || folder.messageCount <= 0) return emptyList()
+        // The server also finds addresses that only contain this one.
+        val msgs = folder.search(FromStringTerm(address)).sortedBy { it.messageNumber }.takeLast(count).toTypedArray()
+        if (msgs.isEmpty()) return emptyList()
+        folder.fetch(msgs, listProfile)
+        return msgs.mapNotNull { runCatching { item(a, folder, it as IMAPMessage) }.getOrNull() }.filter { it.fromAddr.equals(address, ignoreCase = true) }
     }
 
     /**

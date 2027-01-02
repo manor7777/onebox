@@ -59,6 +59,53 @@ class FeaturesTest {
         assertEquals(listOf(MailOp.Star, MailOp.Unread, MailOp.Delete), q.due().map { it.op })
     }
 
+    @Test fun manyAreUndoneTogetherOrNotAtAll() {
+        val q = queue()
+        val ps = q.addAll((1L..3L).associate { mail(it).key to mail(it) }, MailOp.Archive, 0)
+        assertEquals(3, queue().due().size)
+        q.begin(ps[1]); assertFalse(q.undo(ps)); q.postpone(ps[1])
+        assertTrue(q.undo(ps)); assertTrue(q.isEmpty())
+    }
+
+    // ---- login codes and trackers
+
+    @Test fun findsLoginCodes() {
+        fun f(s: String, t: String = "") = Codes.find(s, t)
+        assertEquals("482913", f("Your verification code", "Hi Sam,\n\nUse the code below to sign in:\n\n482913\n\nIt expires in 10 minutes. © 2026 Example, 12345 Main Street"))
+        assertEquals("482913", f("482913 is your Example code")); assertEquals("482913", f("G-482913 is your Google verification code"))
+        assertEquals("123456", f("Sign in", "Your security code is 123 456.")); assertEquals("7401", f("Login", "Your one-time passcode: 7401"))
+        assertEquals("AB12CD", f("Your login code", "Enter this code: AB12CD")); assertEquals("2048", f("Your PIN", "Your code is 2048"))
+    }
+
+    @Test fun offersNoCodeWhereThereIsNone() {
+        fun f(s: String, t: String = "") = assertNull(Codes.find(s, t))
+        f("Dinner on Friday?", "Table for 4 at 1930, call 020 7946 0958"); f("20% off", "Use promo code SAVE20 before 2027"); f("Your order 4829131", "Order number 4829131, total £1204")
+        f("New sign-in to your account", "We noticed a sign-in on 2026-12-31 from 10.0.0.1. If this was you, ignore this."); f("Your discount code is 123456")
+        f("Meeting notes", "The code review is on 2027. Ask for 12345678 later."); f("Security alert", "Your verification code was used. https://example.com/verify?code=482913")
+    }
+
+    @Test fun countsAndRemovesTrackers() {
+        val html = "<p>Hi</p><img src=\"https://example.com/photo.jpg\" width=\"600\"><img width=1 height=1 src='https://t.example.com/o?id=1'>" +
+            "<img src=\"https://x.example.com/a.gif\" style=\"width:1px;height:1px\"><img src=\"https://shop.list-manage.com/track/open.php?u=1\">" +
+            "<img src=\"https://example.com/img/spacer.gif\" width=\"1\" height=\"1\"><img src=\"cid:logo\" width=\"1\" height=\"1\"><img src=\"https://example.com/line.png\" width=\"1\" height=\"40\">" +
+            "<img src=\"https://example.com/b.png\" style=\"max-width:1px\" width=\"200\" height=\"2\">"
+        val r = Trackers.strip(html)
+        assertEquals(3, r.count)
+        assertTrue("photo.jpg" in r.html && "spacer.gif" in r.html && "line.png" in r.html && "b.png" in r.html && "t.example.com" !in r.html)
+        assertEquals(0, Trackers.strip("<p>No images</p>").count)
+    }
+
+    @Test fun standInTextGivesWayToTheRealMail() {
+        fun plain(text: String, html: String? = "<p>Thank you for your purchase.</p>") = app.onebox.mail.Body(html, text, emptyList()).plain
+        val epic = "Subject Line: Your Epic Games Receipt\n\nIt looks like your email client might not support HTML formatted email. Try opening this email in another email client. Or, open the following link: https://example.com/r"
+        for (t in listOf(epic, "Your mail reader does not support HTML.", "This message requires an HTML-capable email reader", "To view this email, please use an HTML compatible email viewer!",
+            "If you are having trouble viewing this HTML message, click here", "View this email in your browser\nhttps://example.com/very/long/link")) assertEquals(t, "Thank you for your purchase.", plain(t))
+        assertEquals(epic, plain(epic, html = null)); assertEquals(epic, plain(epic, html = "<img src='x'>"))
+        // Real text stays as it was.
+        for (t in listOf("Hi Sam, can you not read my email? Let me know.", "The new email client is great, I can't wait to show you.", "View in browser: https://example.com\n" + "This week we look at maps and tides. ".repeat(10), "Please use the HTML template I sent."))
+            assertEquals(t, plain(t))
+    }
+
     // ---- drafts
 
     @Test fun draftsAndTheirFilesSurviveARestart() {

@@ -54,7 +54,7 @@ A connection to each mail server stays open (IMAP `IDLE`), so the server tells O
 <td valign="top">
 
 ### 🔔 Gmail-style notifications
-High-priority alerts with sound, vibration and a pop-up, also while the app is open. Sender picture, subject and preview, with **Mark as read**, **Archive** and an inline **Reply** that sends straight from the notification (as background work, so it still goes out if you leave it a moment). Several mails bundle into one summary. The lock screen only shows "New email".
+High-priority alerts with sound, vibration and a pop-up, also while the app is open. Sender picture, subject and preview, with **Mark as read**, **Archive** and an inline **Reply** that sends straight from the notification (as background work, so it still goes out if you leave it a moment). A login code gets a **Copy** button instead of Reply. Several mails bundle into one summary. The lock screen only shows "New email".
 
 </td>
 <td valign="top">
@@ -101,6 +101,14 @@ Newsletters that say how to leave them get an **Unsubscribe** button. After you 
 </td>
 <td valign="top">
 
+### 🤫 Less noise
+Tap a sender in a message to make them **quiet** (their mail arrives without a notification) or to **archive everything** they have in your inbox, with Undo. Mail from an address that never wrote before is marked *New sender*, which helps to spot fakes.
+
+</td>
+</tr>
+<tr>
+<td valign="top" colspan="2">
+
 ### ✍️ Address suggestions
 Type two letters in *To* or *Cc* to pick from people in your mail, those you wrote to first. Worked out on the phone, without the contacts permission.
 
@@ -110,7 +118,7 @@ Type two letters in *To* or *Cc* to pick from people in your mail, those you wro
 <td valign="top">
 
 ### 🌗 Mail that follows your theme
-Emails are darkened in dark mode, with *Original colours* to see one as sent. Remote images are blocked until you tap **Show images**, which then offers **Always from sender** (review or remove those under *Settings → Images → Allowed senders*). A master switch loads everything, with a tracking warning.
+Emails are darkened in dark mode, with *Original colours* to see one as sent. Remote images are blocked until you tap **Show images**, which then offers **Always from sender** (review or remove those under *Settings → Images → Allowed senders*). A master switch loads everything, with a tracking warning. Invisible tracking images are taken out and counted (*3 trackers blocked*), also when you show the images.
 
 </td>
 <td valign="top">

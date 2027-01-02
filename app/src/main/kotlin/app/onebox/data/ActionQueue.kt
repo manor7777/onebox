@@ -42,16 +42,22 @@ class ActionQueue(private val file: File) {
     }
 
     /** Adds an action, [delayMs] from now at the earliest. It replaces the same or the opposite one, and a second way of removing the message. */
-    @Synchronized fun add(key: String, op: MailOp, item: MailItem?, delayMs: Long, now: Long = System.currentTimeMillis()): PendingAction {
-        val p = PendingAction(key, op, item, now, now + delayMs)
-        set(list.filterNot { it.key == key && (it.op == op || it.op == op.opposite || (op.removes && it.op.removes)) } + p)
-        return p
+    fun add(key: String, op: MailOp, item: MailItem?, delayMs: Long, now: Long = System.currentTimeMillis()): PendingAction =
+        addAll(mapOf(key to item), op, delayMs, now).single()
+
+    /** The same for many messages at once ([items] by key). */
+    @Synchronized fun addAll(items: Map<String, MailItem?>, op: MailOp, delayMs: Long, now: Long = System.currentTimeMillis()): List<PendingAction> {
+        val new = items.map { (key, item) -> PendingAction(key, op, item, now, now + delayMs) }
+        set(list.filterNot { it.key in items && (it.op == op || it.op == op.opposite || (op.removes && it.op.removes)) } + new)
+        return new
     }
 
-    /** Takes [p] back before it is carried out. False if that is too late. */
-    @Synchronized fun undo(p: PendingAction): Boolean {
-        if (p !in list || p in running) return false
-        set(list - p)
+    fun undo(p: PendingAction) = undo(listOf(p))
+
+    /** Takes [ps] back before they are carried out. False if it is too late for any of them: then all stay. */
+    @Synchronized fun undo(ps: List<PendingAction>): Boolean {
+        if (!list.containsAll(ps) || ps.any { it in running }) return false
+        set(list - ps.toSet())
         return true
     }
 
@@ -67,10 +73,12 @@ class ActionQueue(private val file: File) {
     @Synchronized fun postpone(p: PendingAction) { running.remove(p) }
 
     /** [p] is finished: [ok], or refused by the server. */
-    @Synchronized fun finish(p: PendingAction, ok: Boolean) {
-        running.remove(p)
-        if (ok && p.op.removes) gone += p.key
-        if (p in list) set(list - p)
+    fun finish(p: PendingAction, ok: Boolean) = finish(listOf(p), ok)
+
+    @Synchronized fun finish(ps: List<PendingAction>, ok: Boolean) {
+        running.removeAll(ps.toSet())
+        if (ok) ps.filter { it.op.removes }.forEach { gone += it.key }
+        set(list - ps.toSet())
     }
 
     @Synchronized fun forgetAccount(accountId: String) {

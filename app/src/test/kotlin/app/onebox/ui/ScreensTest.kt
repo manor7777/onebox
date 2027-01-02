@@ -13,6 +13,9 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
@@ -99,9 +102,9 @@ class ScreensTest {
         save(name)
     }
 
-    private fun save(name: String) {
+    private fun save(name: String, dialog: Boolean = false) {
         rule.waitForIdle()
-        val view = rule.activity.window.decorView
+        val view = if (dialog) org.robolectric.shadows.ShadowDialog.getLatestDialog().window!!.decorView else rule.activity.window.decorView
         val bmp = Bitmap.createBitmap(view.width, view.height, Bitmap.Config.ARGB_8888)
         rule.runOnUiThread { view.draw(Canvas(bmp)) }
         File("build/screens").apply { mkdirs() }.resolve("$name.png").outputStream().use { bmp.compress(Bitmap.CompressFormat.PNG, 100, it) }
@@ -249,28 +252,41 @@ class ScreensTest {
         rule.onNodeWithText("Undo").assertDoesNotExist()
     }
 
+    /** As if a sync said so. (Marking it in the app would be refused and taken back: these accounts have no password.) */
+    @Suppress("UNCHECKED_CAST")
+    private fun synced(key: String, seen: Boolean) {
+        val inboxes = Mail::class.java.getDeclaredField("inboxes").apply { isAccessible = true }.get(Mail) as kotlinx.coroutines.flow.MutableStateFlow<Map<String, List<MailItem>>>
+        inboxes.value = inboxes.value.mapValues { (_, l) -> l.map { if (it.key == key) it.copy(seen = seen) else it } }
+        rule.waitUntil(3000) { Mail.find(key)!!.seen == seen }
+        rule.waitForIdle()
+    }
+
     @Test fun swipingToReadLeavesTheUnreadList() {
         val was = Mail.prefs.swipeRight.value
         Mail.prefs.setSwipe(true, "read")
         val item = Mail.inbox.value.first { it.subject == "Dinner on Friday?" }
-        Mail.setSeen(item, false)
         draw("unread-swiped") { Box(Modifier.fillMaxSize()) { Inbox(); UndoBar(Modifier.align(Alignment.BottomCenter)) } }
         rule.onNodeWithContentDescription("Show unread only").performClick()
         // Opened mail stays...
         rule.onNodeWithText("Your statement is ready").performClick()
         val other = Mail.inbox.value.first { it.subject == "Your statement is ready" }
-        rule.runOnUiThread { Mail.setSeen(other, true) }
-        rule.waitUntil(3000) { Mail.find(other.key)!!.seen }
+        synced(other.key, true)
+        rule.onNodeWithText("Unread · 1").assertIsDisplayed()
         rule.onNodeWithText("Your statement is ready").assertIsDisplayed()
-        // ...swiped mail goes, and comes back with Undo.
+        // ...mail read elsewhere goes...
+        synced(item.key, true)
+        rule.onNodeWithText("Dinner on Friday?").assertDoesNotExist()
+        synced(item.key, false)
+        // ...and a swipe to read offers Undo.
         rule.mainClock.autoAdvance = false
         rule.onNodeWithText("Dinner on Friday?").performTouchInput { down(center); repeat(14) { moveBy(Offset(20.dp.toPx(), 0f)) }; up() }
         fun there() = rule.onAllNodesWithText("Dinner on Friday?").fetchSemanticsNodes().isNotEmpty()
-        rule.waitUntil(3000) { rule.mainClock.advanceTimeByFrame(); !there() && rule.onAllNodesWithText("Undo").fetchSemanticsNodes().isNotEmpty() }
+        // (Whether it is gone at this moment can't be told here: see synced.)
+        rule.waitUntil(3000) { rule.mainClock.advanceTimeByFrame(); rule.onAllNodesWithText("Marked as read").fetchSemanticsNodes().isNotEmpty() }
         save("unread-swiped")
         rule.onNodeWithText("Undo").performClick()
         rule.waitUntil(3000) { rule.mainClock.advanceTimeByFrame(); there() }
-        Mail.setSeen(other, false); Mail.prefs.setSwipe(true, was)
+        synced(other.key, false); Mail.prefs.setSwipe(true, was)
     }
 
     @Test fun search() {
@@ -285,6 +301,52 @@ class ScreensTest {
     }
 
     @Test fun noSpam() { draw("no-spam") { Inbox(FolderRef.unifiedSpam) }; rule.waitUntil(20_000) { rule.onAllNodesWithText("No spam. Hurray!").fetchSemanticsNodes().isNotEmpty() }; save("no-spam") }
+
+    @Test fun aSenderCanBeMadeQuiet() {
+        val key = MailItem.keyOf(home.id, "INBOX", 7)
+        Mail.bodies.put(home.id, key, Body("<p>Hi</p><img src='https://t.example.com/o' width=1 height=1>", "Hi", emptyList(), "", ""))
+        var mode by mutableStateOf("light")
+        rule.setContent { OneboxTheme(DEFAULT_ACCENT, mode, CORNERS_SQUARE) { MessageScreen(key, {}, { _, _, _ -> }, { _, _ -> }) } }
+        rule.waitUntil(5000) { rule.onAllNodesWithText("1 tracker blocked").fetchSemanticsNodes().isNotEmpty() }
+        rule.onNodeWithText("Atlas Weekly").performClick()
+        rule.onNodeWithText("Quiet").performClick()
+        assertEquals(setOf("atlas.weekly@example.com"), Mail.prefs.quietSenders.value)
+        rule.waitUntil(5000) { rule.onAllNodesWithText("The mail server can't be reached right now.").fetchSemanticsNodes().isNotEmpty() }
+        save("sender-options", dialog = true)
+        mode = "dark"; save("sender-options-dark", dialog = true)
+        rule.onNodeWithText("Done").performClick()
+        rule.onNodeWithContentDescription("Quiet: no notifications").assertExists()
+        save("sender-quiet")
+        Mail.prefs.setQuiet("atlas.weekly@example.com", false)
+    }
+
+    @Test fun sweepingIsUndoneAsOne() {
+        val items = Mail.inbox.value.filter { it.accountId == home.id }.take(3)
+        fun left() = Mail.inbox.value.count { m -> items.any { it.key == m.key } }
+        // One more that isn't on the phone.
+        Mail.sweep(items + items[0].copy(uid = 1))
+        rule.waitUntil(3000) { left() == 0 }
+        assertEquals("Archived 4 messages", Mail.undo.value!!.label)
+        val n = Mail.inbox.value.size
+        Mail.undo.value!!.undo(); Mail.undo.value = null
+        rule.waitUntil(3000) { left() == 3 }
+        assertEquals(n + 3, Mail.inbox.value.size)
+    }
+
+    @Test fun notificationsOfferTheCodeAndSpareQuietSenders() {
+        val ctx = RuntimeEnvironment.getApplication()
+        org.robolectric.Shadows.shadowOf(ctx).grantPermissions(android.Manifest.permission.POST_NOTIFICATIONS)
+        val nm = ctx.getSystemService(android.app.NotificationManager::class.java)
+        app.onebox.push.Notifier.channels(ctx)
+        fun m(uid: Long, from: String, subject: String) = mail(home, uid, from, subject, "", 0, seen = false)
+        Mail.prefs.setQuiet("loud.shop@example.com", true)
+        app.onebox.push.Notifier.newMail(home, listOf(m(101, "Bank", "482913 is your login code"), m(102, "Loud Shop", "Sale"), m(103, "Maya", "Hello")))
+        fun buttons(uid: Long) = nm.activeNotifications.firstOrNull { it.tag == MailItem.keyOf(home.id, "INBOX", uid) }?.notification?.actions?.map { it.title.toString() }
+        assertEquals(listOf("Copy 482913", "Mark as read", "Archive"), buttons(101)); assertEquals(null, buttons(102)); assertEquals(listOf("Mark as read", "Archive", "Reply"), buttons(103))
+        app.onebox.push.NotificationActions().onReceive(ctx, android.content.Intent(app.onebox.push.NotificationActions.COPY).putExtra("open_key", "k").putExtra("code", "482913"))
+        assertEquals("482913", ctx.getSystemService(android.content.ClipboardManager::class.java).primaryClip!!.getItemAt(0).text.toString())
+        Mail.prefs.setQuiet("loud.shop@example.com", false); nm.cancelAll()
+    }
 
     @Test fun mailingListsCanBeLeft() {
         Mail.bodies.put(home.id, MailItem.keyOf(home.id, "INBOX", 7), Body(null, "Five stories", emptyList(), "", "<https://lists.example.com/u>", "List-Unsubscribe=One-Click"))

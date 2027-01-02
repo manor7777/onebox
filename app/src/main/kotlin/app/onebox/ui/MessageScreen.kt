@@ -18,6 +18,8 @@ import androidx.compose.material.icons.outlined.Archive
 import androidx.compose.material.icons.outlined.AttachFile
 import androidx.compose.material.icons.outlined.Delete
 import androidx.compose.material.icons.outlined.Download
+import androidx.compose.material.icons.outlined.ExpandMore
+import androidx.compose.material.icons.outlined.NotificationsOff
 import androidx.compose.material.icons.outlined.MoveToInbox
 import androidx.compose.material.icons.outlined.Image
 import androidx.compose.material.icons.outlined.DarkMode
@@ -94,13 +96,13 @@ fun MessageScreen(
         },
     ) {
         if (m == null) Text("This message is no longer available.", color = MaterialTheme.colorScheme.onSurfaceVariant)
-        else Message(m, account, loaded, folderKind == FolderKind.Spam, onReply, onForward)
+        else Message(m, account, loaded, folderKind == FolderKind.Spam, onBack, onReply, onForward)
     }
 }
 
 @Composable
 private fun ColumnScope.Message(
-    m: MailItem, account: app.onebox.data.Account?, loaded: Loaded, spam: Boolean,
+    m: MailItem, account: app.onebox.data.Account?, loaded: Loaded, spam: Boolean, onBack: () -> Unit,
     onReply: (MailItem, String, Boolean) -> Unit, onForward: (MailItem, String) -> Unit,
 ) {
     Text(m.subject, style = MaterialTheme.typography.headlineSmall)
@@ -110,14 +112,24 @@ private fun ColumnScope.Message(
         Small("to ${account.email}", Modifier.padding(start = 8.dp), maxLines = 1)
     }
     Hairline(Modifier.padding(vertical = 16.dp))
-    Row(verticalAlignment = Alignment.CenterVertically) {
+    val quiet = m.fromAddr.trim().lowercase() in Mail.prefs.quietSenders.collectAsStateWithLifecycle().value
+    val new by produceState(false, m.key) { value = !spam && Mail.isNewSender(m) }
+    var aboutSender by remember { mutableStateOf(false) }
+    if (aboutSender) SenderDialog(m, quiet, sweepable = !spam, onClose = { aboutSender = false }, onSwept = { aboutSender = false; onBack() })
+    // Tap the sender for what can be done about them.
+    Row(Modifier.clickable(onClickLabel = "Options for this sender", role = androidx.compose.ui.semantics.Role.Button) { aboutSender = true }, verticalAlignment = Alignment.CenterVertically) {
         Avatar(m.fromName, 44.dp)
         Column(Modifier.padding(start = 14.dp).weight(1f)) {
-            Text(m.fromName, style = MaterialTheme.typography.titleMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text(m.fromName, Modifier.weight(1f, fill = false), style = MaterialTheme.typography.titleMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                if (quiet) androidx.compose.material3.Icon(Icons.Outlined.NotificationsOff, "Quiet: no notifications", Modifier.padding(start = 6.dp).size(16.dp), tint = MaterialTheme.colorScheme.onSurfaceVariant)
+                androidx.compose.material3.Icon(Icons.Outlined.ExpandMore, null, Modifier.padding(start = 2.dp).size(18.dp), tint = MaterialTheme.colorScheme.onSurfaceVariant)
+            }
             Small(m.fromAddr, maxLines = 1)
         }
         Text(TextUtil.fullDate(m.date), Modifier.padding(start = 10.dp), style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
     }
+    if (new) Small("New sender: no earlier mail from this address.", Modifier.padding(top = 10.dp), color = MaterialTheme.colorScheme.primary)
     if (m.to.isNotBlank()) Small("To: ${m.to}", Modifier.padding(top = 10.dp), maxLines = 2)
     // Not for spam: answering a spammer's list only tells them the address is read.
     if (!spam) (loaded as? Loaded.Ok)?.let { UnsubscribeRow(m, it.body) }
@@ -138,6 +150,33 @@ private fun ColumnScope.Message(
                 SolidButton("Reply", icon = Icons.AutoMirrored.Outlined.Reply) { onReply(m, l.body.plain, false) }
                 if (Reply.allCc(m, listOfNotNull(account?.email, account?.username)).isNotEmpty()) LineButton("Reply all", icon = Icons.AutoMirrored.Outlined.ReplyAll) { onReply(m, l.body.plain, true) }
                 LineButton("Forward", icon = Icons.AutoMirrored.Outlined.Forward) { onForward(m, l.body.plain) }
+            }
+        }
+    }
+}
+
+/** What can be done about a sender: no more notifications, and clearing their mail out of the inbox. */
+@Composable
+private fun SenderDialog(m: MailItem, quiet: Boolean, sweepable: Boolean, onClose: () -> Unit, onSwept: () -> Unit) {
+    var looking by remember { mutableStateOf(sweepable) }
+    val theirs by produceState<List<MailItem>?>(null) { if (sweepable) value = Mail.fromSender(m); looking = false }
+    PlainDialog(m.fromName, onClose, buttons = { SolidButton("Done", onClick = onClose) }) {
+        Column(verticalArrangement = Arrangement.spacedBy(16.dp)) {
+            Small(m.fromAddr)
+            SwitchRow("Quiet", "Their mail still arrives, without a notification.", quiet) { Mail.prefs.setQuiet(m.fromAddr, it) }
+            if (sweepable) {
+                val n = theirs?.size ?: 0
+                LineButton(
+                    when { looking -> "Counting their mail…"; n == 1 -> "Archive 1 message"; n > 1 -> "Archive all $n messages"; else -> "Archive all" },
+                    icon = Icons.Outlined.Archive, enabled = n > 0,
+                ) { theirs?.let(Mail::sweep); onSwept() }
+                Small(
+                    when {
+                        looking || n > 0 -> "Everything from this address in the inbox of this account. Starred mail stays."
+                        theirs == null -> "The mail server can't be reached right now."
+                        else -> "Nothing from this address is in the inbox, apart from starred mail."
+                    },
+                )
             }
         }
     }
@@ -255,7 +294,9 @@ private fun AttachmentRow(m: MailItem, att: Attachment) {
 @SuppressLint("SetJavaScriptEnabled")
 @Composable
 private fun MessageBody(body: Body, fromAddr: String) {
-    val html = body.html
+    // Out for good, so they stay blocked when you show the images.
+    val clean = remember(body) { body.html?.let(app.onebox.data.Trackers::strip) }
+    val html = clean?.html
     val always by Mail.prefs.imagesAlways.collectAsStateWithLifecycle()
     val trusted by Mail.prefs.trustedSenders.collectAsStateWithLifecycle()
     val sender = fromAddr.trim().lowercase()
@@ -275,6 +316,8 @@ private fun MessageBody(body: Body, fromAddr: String) {
             if (darkUi) LineButton(if (original) "Dark" else "Original colours", icon = if (original) Icons.Outlined.DarkMode else Icons.Outlined.LightMode) { original = !original }
         }
     }
+    val trackers = clean?.count ?: 0
+    if (trackers > 0) Small(if (trackers == 1) "1 tracker blocked" else "$trackers trackers blocked", Modifier.padding(bottom = 12.dp))
     val doc = remember(body, dark, images) {
         val css = "<meta name=\"viewport\" content=\"width=device-width\"><style>" +
             "body{margin:0;padding:14px;font-family:sans-serif;font-size:15px;line-height:1.45;color:#202124;background:#fff;word-wrap:break-word;overflow-wrap:break-word}" +

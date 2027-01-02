@@ -64,10 +64,11 @@ object Notifier {
      */
     fun newMail(a: Account, items: List<MailItem>) {
         val ctx = Mail.app
-        if (items.isEmpty() || !allowed(ctx)) return
+        val loud = items.filter { it.fromAddr.trim().lowercase() !in Mail.prefs.quietSenders.value }
+        if (loud.isEmpty() || !allowed(ctx)) return
         val nm = manager(ctx)
         val acct = if (a.nickname.isBlank()) a.email else "${a.nickname} · ${a.email}"
-        for (m in items.sortedBy { it.date }) {
+        for (m in loud.sortedBy { it.date }) {
             val open = PendingIntent.getActivity(
                 ctx, m.key.hashCode(),
                 Intent(ctx, MainActivity::class.java).setData(forKey(m.key)).putExtra(EXTRA_KEY, m.key).putExtra(EXTRA_TOKEN, Mail.prefs.launchToken)
@@ -86,6 +87,7 @@ object Notifier {
                 .setSemanticAction(NotificationCompat.Action.SEMANTIC_ACTION_REPLY)
                 .setShowsUserInterface(false)
                 .build()
+            val code = app.onebox.data.Codes.find(m.subject, Mail.bodies.get(a.id, m.key)?.plain ?: m.snippet.orEmpty())
             val public = NotificationCompat.Builder(ctx, CH_MAIL)
                 .setSmallIcon(R.drawable.ic_notify).setColor(a.color.toInt())
                 .setContentTitle("New email").setSubText(acct).build()
@@ -108,11 +110,13 @@ object Notifier {
                 .setAutoCancel(true)
                 .setOnlyAlertOnce(true)
                 .setContentIntent(open)
+                .apply { if (code != null) addAction(copyAction(ctx, m.key, code)) }
                 .addAction(NotificationCompat.Action.Builder(0, "Mark as read", action(ctx, NotificationActions.READ, m.key))
                     .setSemanticAction(NotificationCompat.Action.SEMANTIC_ACTION_MARK_AS_READ).setShowsUserInterface(false).build())
                 .addAction(NotificationCompat.Action.Builder(0, "Archive", action(ctx, NotificationActions.ARCHIVE, m.key))
                     .setSemanticAction(NotificationCompat.Action.SEMANTIC_ACTION_ARCHIVE).setShowsUserInterface(false).build())
-                .addAction(reply)
+                // Android shows three buttons at most, and nobody answers a login code.
+                .apply { if (code == null) addAction(reply) }
                 .build()
             nm.notify(m.key, MAIL_ID, n)
         }
@@ -203,6 +207,16 @@ object Notifier {
         PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
     )
 
+    /** "Copy 482913" for a login code. On the lock screen it asks to unlock first. */
+    private fun copyAction(ctx: Context, key: String, code: String) = NotificationCompat.Action.Builder(
+        0, "Copy $code",
+        PendingIntent.getBroadcast(
+            ctx, (NotificationActions.COPY + key).hashCode(),
+            Intent(ctx, NotificationActions::class.java).setAction(NotificationActions.COPY).setData(forKey(key)).putExtra(EXTRA_KEY, key).putExtra(NotificationActions.EXTRA_CODE, code),
+            PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
+        ),
+    ).setShowsUserInterface(false).setAuthenticationRequired(true).build()
+
     fun cancel(key: String) {
         if (!Mail.isReady()) return
         val nm = manager(Mail.app)
@@ -252,6 +266,16 @@ class NotificationActions : BroadcastReceiver() {
             androidx.work.WorkManager.getInstance(context).enqueue(req)
             return
         }
+        if (intent.action == COPY) {
+            val code = intent.getStringExtra(EXTRA_CODE) ?: return
+            val clip = android.content.ClipData.newPlainText("Login code", code)
+            // Android then hides it in its clipboard preview.
+            clip.description.extras = android.os.PersistableBundle().apply { putBoolean("android.content.extra.IS_SENSITIVE", true) }
+            context.getSystemService(android.content.ClipboardManager::class.java).setPrimaryClip(clip)
+            // Android 13 and later say so themselves.
+            if (android.os.Build.VERSION.SDK_INT < 33) android.widget.Toast.makeText(context, "Code copied", android.widget.Toast.LENGTH_SHORT).show()
+            return
+        }
         Notifier.cancel(key)
         // Only queued here. Mail work must never run inside the broadcast, not even with goAsync(): Android shows "isn't responding" if
         // a broadcast takes more than about 10 seconds, and on a bad connection signing in alone can take longer.
@@ -265,6 +289,8 @@ class NotificationActions : BroadcastReceiver() {
         const val ARCHIVE = "app.onebox.ARCHIVE"
         const val READ = "app.onebox.READ"
         const val REPLY = "app.onebox.REPLY"
+        const val COPY = "app.onebox.COPY"
+        const val EXTRA_CODE = "code"
     }
 }
 

@@ -156,6 +156,23 @@ class Prefs(ctx: Context) {
         sp.edit().putStringSet("expanded_accounts", now).apply()
     }
 
+    /** Senders whose mail arrives without a notification. */
+    val quietSenders = MutableStateFlow(sp.getStringSet("quiet_senders", emptySet())!!.toSet())
+    fun setQuiet(addr: String, on: Boolean) {
+        val a = addr.trim().lowercase(); if (a.isEmpty()) return
+        val now = quietSenders.value.let { if (on) it + a else it - a }
+        quietSenders.value = now
+        sp.edit().putStringSet("quiet_senders", now).apply()
+    }
+
+    /** Senders the mail servers said have written before, so they are only asked once. */
+    private val known = java.util.Collections.synchronizedSet(LinkedHashSet(sp.getString("known_senders", null).orEmpty().lines()))
+    fun isKnown(addr: String) = addr.trim().lowercase() in known
+    fun setKnown(addr: String) {
+        if (!known.add(addr.trim().lowercase())) return
+        sp.edit().putString("known_senders", synchronized(known) { known.toList().takeLast(1000).joinToString("\n") }).apply()
+    }
+
     /** Addresses you wrote to, newest first: suggested first when you start typing one. */
     val recipients = MutableStateFlow(sp.getString("recipients", null).orEmpty().lines().filter { it.isNotBlank() })
     fun rememberRecipients(addresses: List<String>) {

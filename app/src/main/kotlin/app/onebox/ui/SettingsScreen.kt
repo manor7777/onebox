@@ -59,6 +59,7 @@ fun SettingsScreen(onBack: () -> Unit, onAddAccount: () -> Unit) {
     val theme by Mail.prefs.theme.collectAsStateWithLifecycle()
     var removing by remember { mutableStateOf<Account?>(null) }
     var confirmImages by remember { mutableStateOf(false) }
+    var showQuiet by remember { mutableStateOf(false) }
     var showSenders by remember { mutableStateOf(false) }
     // Re-read system state when coming back from Android's settings.
     var tick by remember { mutableIntStateOf(0) }
@@ -119,6 +120,8 @@ fun SettingsScreen(onBack: () -> Unit, onAddAccount: () -> Unit) {
                 ok = notifOk, title = "Notifications",
                 okText = "New mail is notified.", fixText = "Off: Onebox can't tell you about new mail. Tap to allow.",
             ) { askNotif.launch(Manifest.permission.POST_NOTIFICATIONS) }
+            val quiet by Mail.prefs.quietSenders.collectAsStateWithLifecycle()
+            if (quiet.isNotEmpty()) SendersRow("Quiet senders", "No notifications from", quiet.size) { showQuiet = true }
         }
 
         Section("Swipe actions") {
@@ -207,17 +210,7 @@ fun SettingsScreen(onBack: () -> Unit, onAddAccount: () -> Unit) {
                 "Warning: senders and advertisers can see when you open their mail, roughly where you are, and which device you use.",
                 style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error,
             )
-            // One row however many there are: the list itself opens over the page.
-            if (trusted.isNotEmpty()) Row(
-                Modifier.fillMaxWidth().heightIn(min = 44.dp).clickable(role = Role.Button) { showSenders = true },
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                    Text("Allowed senders", style = MaterialTheme.typography.titleMedium)
-                    Small("Images always show for ${trusted.size} sender${if (trusted.size == 1) "" else "s"}")
-                }
-                Icon(Icons.Outlined.ChevronRight, null, Modifier.size(20.dp), tint = MaterialTheme.colorScheme.onSurfaceVariant)
-            }
+            if (trusted.isNotEmpty()) SendersRow("Allowed senders", "Images always show for", trusted.size) { showSenders = true }
         }
 
         Section("Appearance") {
@@ -281,6 +274,9 @@ fun SettingsScreen(onBack: () -> Unit, onAddAccount: () -> Unit) {
     }
 
     if (showSenders) PlainDialog("Allowed senders", { showSenders = false }, buttons = { SolidButton("Done") { showSenders = false } }) { AllowedSenders() }
+    if (showQuiet) PlainDialog("Quiet senders", { showQuiet = false }, buttons = { SolidButton("Done") { showQuiet = false } }) {
+        SenderList(Mail.prefs.quietSenders.collectAsStateWithLifecycle().value) { Mail.prefs.setQuiet(it, false) }
+    }
 
     removing?.let { a ->
         PlainDialog(
@@ -293,10 +289,25 @@ fun SettingsScreen(onBack: () -> Unit, onAddAccount: () -> Unit) {
     }
 }
 
-/** The senders whose images always show, each with a way to remove it, and a search once the list is long. */
+/** One row for a list of senders, however many there are: the list itself opens over the page. */
 @Composable
-internal fun AllowedSenders() {
-    val trusted by Mail.prefs.trustedSenders.collectAsStateWithLifecycle()
+private fun SendersRow(title: String, about: String, count: Int, onClick: () -> Unit) = Row(
+    Modifier.fillMaxWidth().heightIn(min = 44.dp).clickable(role = Role.Button, onClick = onClick), verticalAlignment = Alignment.CenterVertically,
+) {
+    Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+        Text(title, style = MaterialTheme.typography.titleMedium)
+        Small("$about $count sender${if (count == 1) "" else "s"}")
+    }
+    Icon(Icons.Outlined.ChevronRight, null, Modifier.size(20.dp), tint = MaterialTheme.colorScheme.onSurfaceVariant)
+}
+
+/** The senders whose images always show. */
+@Composable
+internal fun AllowedSenders() = SenderList(Mail.prefs.trustedSenders.collectAsStateWithLifecycle().value) { Mail.prefs.setTrusted(it, false) }
+
+/** Senders, each with a way to remove it, and a search once the list is long. */
+@Composable
+private fun SenderList(trusted: Set<String>, onRemove: (String) -> Unit) {
     var find by remember { mutableStateOf("") }
     val searchable = trusted.size > 6
     val shown = remember(trusted, find, searchable) { trusted.filter { !searchable || it.contains(find.trim(), ignoreCase = true) }.sorted() }
@@ -307,7 +318,7 @@ internal fun AllowedSenders() {
             items(shown, key = { it }) { addr ->
                 Row(Modifier.fillMaxWidth().heightIn(min = 48.dp), verticalAlignment = Alignment.CenterVertically) {
                     Text(addr, Modifier.weight(1f), color = MaterialTheme.colorScheme.onSurface, style = MaterialTheme.typography.bodyMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                    IconButton({ Mail.prefs.setTrusted(addr, false) }) { Icon(Icons.Outlined.Close, "Remove $addr", Modifier.size(20.dp)) }
+                    IconButton({ onRemove(addr) }) { Icon(Icons.Outlined.Close, "Remove $addr", Modifier.size(20.dp)) }
                 }
             }
         }
