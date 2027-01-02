@@ -106,4 +106,4 @@ jobs:
         run: |
           gh release create "v0.1.${{ github.run_number }}" apk/*.apk \
             --title "Onebox 0.1.${{ github.run_number }}" \
-            --notes "$(git log -1 --pretty=%B)" --target "$GITHUB_SHA"
+            --notes-file RELEASE_NOTES.md --target "$GITHUB_SHA"

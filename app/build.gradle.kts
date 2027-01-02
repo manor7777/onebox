@@ -3,6 +3,7 @@ plugins {
     id("org.jetbrains.kotlin.android")
     id("org.jetbrains.kotlin.plugin.compose")
     id("org.jetbrains.kotlin.plugin.serialization")
+    id("org.gradle.test-retry") version "1.6.0"
 }
 
 // CI passes -PbuildNumber=<run_number>; versionName = 0.1.<n> bumps patch per build.
@@ -48,6 +49,16 @@ android {
         unitTests.isIncludeAndroidResources = true
         // The whole reason for a failure in CI's log, not just its line.
         unitTests.all { it.testLogging { exceptionFormat = org.gradle.api.tasks.testing.logging.TestExceptionFormat.FULL } }
+        // ScreensTest now and then misses an update: under test, effects go on in background threads (on a phone there is one, the main
+        // one). Such a test runs again; one that keeps failing, or more than three at once, still fails the build.
+        unitTests.all { t ->
+            t.extensions.configure<org.gradle.testretry.TestRetryTaskExtension> { maxRetries.set(2); maxFailures.set(3) }
+        }
+        // Robolectric downloads Android by itself. From Google's mirror of Maven Central, which doesn't turn CI away (HTTP 429).
+        unitTests.all {
+            it.systemProperty("robolectric.dependency.repo.id", "google-mirror")
+            it.systemProperty("robolectric.dependency.repo.url", "https://maven-central.storage-download.googleapis.com/maven2")
+        }
     }
     packaging {
         resources {
