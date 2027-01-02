@@ -58,6 +58,9 @@ private sealed interface Loaded {
     data class Failed(val message: String) : Loaded
 }
 
+/** Folders whose mail can go back to the inbox. (Spam says "Not spam".) */
+private val movable = setOf(FolderKind.Archive, FolderKind.All, FolderKind.Trash, FolderKind.Other)
+
 @Composable
 fun MessageScreen(
     key: String, onBack: () -> Unit,
@@ -87,6 +90,7 @@ fun MessageScreen(
                     Mail.notSpam(m)
                     onBack()
                 }
+                if (folderKind in movable) SquareButton(Icons.Outlined.MoveToInbox, "Move to inbox") { Mail.toInbox(m); onBack() }
                 SquareButton(Icons.Outlined.Delete, "Delete") { Mail.delete(m); onBack() }
                 SquareButton(Icons.Outlined.MarkEmailUnread, "Mark unread") { Mail.setSeen(m, false); onBack() }
                 SquareButton(if (m.flagged) Icons.Filled.Star else Icons.Outlined.StarOutline, if (m.flagged) "Unstar" else "Star", on = m.flagged) {

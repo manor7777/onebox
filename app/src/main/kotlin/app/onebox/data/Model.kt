@@ -87,12 +87,15 @@ data class FolderInfo(val fullName: String, val label: String, val kind: FolderK
 /** Which list the main screen shows: null in the UI means the unified inbox. */
 data class FolderRef(val accountId: String, val fullName: String, val label: String) {
     val key get() = "$accountId\u0001$fullName"
-    /** Every account's Spam/Junk folder merged into one list. */
-    val isUnifiedSpam get() = accountId == UNIFIED
+    /** The same folder of every account merged into one list: [unifiedKind] says which. */
+    val isUnified get() = accountId == UNIFIED
+    val unifiedKind get() = when { !isUnified -> null; fullName == unifiedSpam.fullName -> FolderKind.Spam; else -> FolderKind.Archive }
 
     companion object {
         const val UNIFIED = "*"
-        val unifiedSpam = FolderRef(UNIFIED, "spam", "Spam & junk")
+        val unifiedSpam = FolderRef(UNIFIED, "spam", "Spam")
+        val unifiedArchive = FolderRef(UNIFIED, "archive", "Archive")
+        fun unified(kind: FolderKind?) = when (kind) { FolderKind.Spam -> unifiedSpam; FolderKind.Archive -> unifiedArchive; else -> null }
     }
 }
 
@@ -135,6 +138,13 @@ object Folders {
             else -> FolderKind.Other
         }
     }
+
+    /**
+     * The folder archived mail goes to, if there is one: the one nearest the top, as a folder of yours may have an "Archive" inside.
+     * On Gmail, where a folder is a label, only a label of its own counts.
+     */
+    fun archive(list: List<FolderInfo>, gmail: Boolean): FolderInfo? =
+        list.filter { it.kind == FolderKind.Archive && !(gmail && '/' in it.fullName) }.minByOrNull { it.fullName.length }
 
     fun label(kind: FolderKind, leaf: String) = when (kind) {
         FolderKind.Inbox -> "Inbox"

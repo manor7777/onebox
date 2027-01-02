@@ -60,7 +60,7 @@ High-priority alerts with sound, vibration and a pop-up, also while the app is o
 <td valign="top">
 
 ### 🍔 Menu with folders
-A flat side menu: the unified **Inbox**, a unified **Spam &amp; junk** (every account's Spam or Junk folder, with *Not spam*), then one line per account. Tap an account to open its Inbox, Sent, Drafts, Starred, All mail / Archive, Trash and your own labels. The menu remembers what you opened. **Drafts** joins the top of the menu whenever there is unsent mail.
+A flat side menu: the unified **Inbox**, a unified **Archive** (see *Gmail* below for how that works there), a unified **Spam** (every account's Spam or Junk folder, with *Not spam*), then one line per account. Tap an account to open its Inbox, Sent, Drafts, Starred, All mail / Archive, Trash and your own labels. The menu remembers what you opened. **Drafts** joins the top of the menu whenever there is unsent mail.
 
 </td>
 </tr>
@@ -68,7 +68,7 @@ A flat side menu: the unified **Inbox**, a unified **Spam &amp; junk** (every ac
 <td valign="top">
 
 ### 👆 Swipes that mean it
-Choose what each direction does: mark read/unread, archive, delete or nothing. A swipe only acts past 40% of the row, with a haptic tick and a growing icon. Quick flicks do nothing, and letting go early springs back. Archiving and deleting can be **undone** for five seconds.
+Choose what each direction does: mark read/unread, archive, delete or nothing. A swipe only acts past 40% of the row, with a haptic tick and a growing icon. Quick flicks do nothing, and letting go early springs back. Archiving and deleting can be **undone** for five seconds, and **Move to inbox** on a message brings it back later.
 
 </td>
 <td valign="top">
@@ -82,7 +82,7 @@ Lists show instantly, then refresh quietly. The newest 10 messages per account a
 <td valign="top">
 
 ### 🔎 Search
-In the unified inbox and in every folder. Matches on the phone show as you type; **Search** also asks the mail servers, so old mail is found without being stored. *All mail* looks through archived and sent mail too.
+In the unified inbox and in every folder. Matches on the phone show as you type; **Search** also asks the mail servers, so old mail is found without being stored. *Archive* looks through archived mail, *All mail* through archived and sent mail too.
 
 </td>
 <td valign="top">
@@ -136,7 +136,7 @@ Also: attachments (attach files when composing, open or save them from any messa
 
 | Provider | Sign-in | Notes |
 |---|---|---|
-| **Gmail** | App password | Archive moves to *All Mail*, like the Gmail app. Gmail files sent mail itself |
+| **Gmail** | App password | Gmail has no archive folder, so archiving takes mail out of the inbox and gives it the label *Archive* (made the first time). It is in *All Mail* as ever. Mail archived in the Gmail app has no label and is only in *All Mail*. Gmail files sent mail itself |
 | **iCloud Mail** | App password | |
 | **Yahoo** | App password | |
 | **Fastmail** | App password | |

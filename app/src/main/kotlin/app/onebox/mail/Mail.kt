@@ -12,6 +12,7 @@ import app.onebox.data.DraftStore
 import app.onebox.data.FolderInfo
 import app.onebox.data.FolderKind
 import app.onebox.data.FolderRef
+import app.onebox.data.Folders
 import app.onebox.data.MailItem
 import app.onebox.data.MailOp
 import app.onebox.data.MailSearch
@@ -295,7 +296,7 @@ object Mail {
 
     /** True if the folder could be read. */
     suspend fun loadFolder(ref: FolderRef): Boolean = withContext(Dispatchers.IO) {
-        if (ref.isUnifiedSpam) return@withContext loadUnifiedSpam(ref)
+        if (ref.isUnified) return@withContext loadUnified(ref)
         val a = account(ref.accountId) ?: return@withContext false
         loadingFolder.value = ref.key
         try {
@@ -317,29 +318,30 @@ object Mail {
     @Volatile private var lastSpamSync = 0L
 
     /**
-     * Keeps the unified Spam & junk list fresh in the background, never notifying. Runs at most every few minutes:
+     * Keeps the unified Spam list fresh in the background, never notifying. Runs at most every few minutes:
      * after inbox syncs (push wake-ups, refreshes) and on a 10-minute timer while the app's process is alive.
      */
     fun syncSpamQuietly(force: Boolean = false) {
         if (accounts.value.isEmpty() || !uiVisible) return
         if (!force && System.currentTimeMillis() - lastSpamSync < 5 * 60_000L) return
         lastSpamSync = System.currentTimeMillis()
-        scope.launch { runCatching { loadUnifiedSpam(FolderRef.unifiedSpam, quiet = true) } }
+        scope.launch { runCatching { loadUnified(FolderRef.unifiedSpam, quiet = true) } }
     }
 
-    /** Every account's Spam/Junk folder, merged newest first (each message keeps its account tag). */
-    private suspend fun loadUnifiedSpam(ref: FolderRef, quiet: Boolean = false): Boolean = withContext(Dispatchers.IO) {
+    /** Every account's Spam/Junk or Archive folder, merged newest first (each message keeps its account tag). */
+    private suspend fun loadUnified(ref: FolderRef, quiet: Boolean = false): Boolean = withContext(Dispatchers.IO) {
         val failed = java.util.concurrent.atomic.AtomicBoolean(false)
         if (!quiet) loadingFolder.value = ref.key
-        lastSpamSync = System.currentTimeMillis()
+        val kind = ref.unifiedKind!!
+        if (kind == FolderKind.Spam) lastSpamSync = System.currentTimeMillis()
         try {
             val known = folderLists.value[ref.key].orEmpty().associateBy { it.key }
             val parts = accounts.value.map { a ->
                 async {
                     runCatching {
                         withStore(a) { s ->
-                            val spam = folderOf(a, s, FolderKind.Spam) ?: return@withStore emptyList()
-                            val f = s.getFolder(spam.fullName) as IMAPFolder
+                            val info = folderOf(a, s, kind) ?: return@withStore emptyList()
+                            val f = s.getFolder(info.fullName) as IMAPFolder
                             f.open(Folder.READ_ONLY)
                             try {
                                 withSnippets(a, f, Imap.latest(f, a).map { it.copy(snippet = known[it.key]?.goodSnippet()) }, limit = 15)
@@ -523,7 +525,7 @@ object Mail {
 
     private fun folderOf(a: Account, s: IMAPStore, vararg kinds: FolderKind): FolderInfo? {
         val list = folders.value[a.id].takeUnless { it.isNullOrEmpty() } ?: Imap.folders(s).also { fl -> folders.update { it + (a.id to fl) } }
-        for (k in kinds) list.firstOrNull { it.kind == k }?.let { return it }
+        for (k in kinds) (if (k == FolderKind.Archive) Folders.archive(list, a.isGmail) else list.firstOrNull { it.kind == k })?.let { return it }
         return null
     }
 
@@ -546,6 +548,7 @@ object Mail {
         val p = queue.add(key, op, item, wait)
         when (op) {
             MailOp.Archive, MailOp.Delete, MailOp.NotSpam -> drop(key)
+            MailOp.AlsoInbox -> {}
             MailOp.Read -> { patch(key) { it.copy(seen = true) }; Notifier.cancel(key) }
             MailOp.Unread -> patch(key) { it.copy(seen = false) }
             MailOp.Star -> patch(key) { it.copy(flagged = true) }
@@ -571,8 +574,8 @@ object Mail {
         if (account(item.accountId) == null) return
         fun List<MailItem>.with() = MailSearch.merge(this, listOf(item))
         if (item.folder.equals("INBOX", true)) inboxes.update { it + (item.accountId to it[item.accountId].orEmpty().with()) }
-        val spam = folders.value[item.accountId]?.firstOrNull { it.fullName == item.folder }?.kind == FolderKind.Spam
-        folderLists.update { m -> m.mapValues { (k, l) -> if (k == FolderRef(item.accountId, item.folder, "").key || spam && k == FolderRef.unifiedSpam.key) l.with() else l } }
+        val unified = FolderRef.unified(folders.value[item.accountId]?.firstOrNull { it.fullName == item.folder }?.kind)
+        folderLists.update { m -> m.mapValues { (k, l) -> if (k == FolderRef(item.accountId, item.folder, "").key || k == unified?.key) l.with() else l } }
         persist()
     }
 
@@ -596,6 +599,8 @@ object Mail {
                     try {
                         perform(a, group.key!!.second, group.key!!.third, mine.mapNotNull { MailItem.parseKey(it.key)?.third })
                         queue.finish(mine, ok = true)
+                        // Show it there now, rather than when push notices, and without notifying mail you have just had in hand.
+                        if (group.key!!.third == MailOp.NotSpam || group.key!!.third == MailOp.AlsoInbox) runCatching { refreshAccount(a, notify = false) }
                     } catch (e: Exception) {
                         // After three days it is more honest to show the message again than to keep pretending.
                         if (Imap.isConnectionProblem(e) && System.currentTimeMillis() - mine.first().createdAt < 3 * 24 * 3600_000L) {
@@ -618,11 +623,12 @@ object Mail {
             val msgs = f.getMessagesByUID(uids.toLongArray()).filterNotNull().toTypedArray<Message>()
             if (msgs.isEmpty()) return@withFolder // already moved or deleted elsewhere
             when (op) {
-                // Gmail: out of the inbox into All mail. Elsewhere: into the Archive folder (created if there is none).
+                // Into the Archive folder (created if there is none). On Gmail that is a label: the mail leaves the inbox, is in All mail
+                // as ever, and can be told from the rest of it. Should Gmail refuse the label, All mail alone will do.
                 MailOp.Archive -> {
-                    val dest = (if (a.isGmail) folderOf(a, s, FolderKind.All, FolderKind.Archive) else folderOf(a, s, FolderKind.Archive))
-                        ?.let { s.getFolder(it.fullName) }
-                        ?: s.getFolder("Archive").also { if (!it.exists()) it.create(Folder.HOLDS_MESSAGES); folders.update { l -> l - a.id } }
+                    val dest = folderOf(a, s, FolderKind.Archive)?.let { s.getFolder(it.fullName) }
+                        ?: s.getFolder("Archive").takeIf { it.exists() || runCatching { it.create(Folder.HOLDS_MESSAGES) }.getOrDefault(false) }?.also { setFolders(a, Imap.folders(s)) }
+                        ?: s.getFolder(folderOf(a, s, FolderKind.All)?.fullName ?: error("The server has no Archive folder and refused to make one."))
                     if (dest.fullName != f.fullName) Imap.move(f, msgs, dest)
                 }
                 // To Trash; in Trash (or with no Trash folder) it is deleted for good.
@@ -634,6 +640,7 @@ object Mail {
                     } else Imap.move(f, msgs, s.getFolder(trash.fullName))
                 }
                 MailOp.NotSpam -> Imap.move(f, msgs, s.getFolder("INBOX"))
+                MailOp.AlsoInbox -> Imap.alsoToInbox(f, msgs, folderOf(a, s, FolderKind.Archive)?.let { s.getFolder(it.fullName) as IMAPFolder }, s.getFolder("INBOX"))
                 MailOp.Read, MailOp.Unread -> f.setFlags(msgs, Flags(Flags.Flag.SEEN), op == MailOp.Read)
                 MailOp.Star, MailOp.Unstar -> f.setFlags(msgs, Flags(Flags.Flag.FLAGGED), op == MailOp.Star)
             }
@@ -644,6 +651,11 @@ object Mail {
     fun delete(item: MailItem) = remove(item, MailOp.Delete, "Deleted")
     /** Out of Spam/Junk and back into the account's inbox. */
     fun notSpam(item: MailItem) = remove(item, MailOp.NotSpam, "Moved to the inbox")
+    /** Out of the archive, the trash or any other folder and back into the account's inbox. */
+    fun toInbox(item: MailItem) {
+        val kind = folders.value[item.accountId]?.firstOrNull { it.fullName == item.folder }?.kind
+        remove(item, if (kind == FolderKind.All) MailOp.AlsoInbox else MailOp.NotSpam, "Moved to the inbox")
+    }
     fun setSeen(item: MailItem, seen: Boolean) { enqueue(item.key, if (seen) MailOp.Read else MailOp.Unread, item) }
     fun setFlagged(item: MailItem, flagged: Boolean) { enqueue(item.key, if (flagged) MailOp.Star else MailOp.Unstar, item) }
 
@@ -688,6 +700,9 @@ object Mail {
     }
 
     private val codes = ConcurrentHashMap<String, String>()
+
+    /** What [codeIn] found before, without reading anything. */
+    fun knownCode(m: MailItem): String? = codes[m.key]?.ifEmpty { null }
 
     /** The login code in [m], from its stored text if the list's preview is too short to hold it. Null if there is none. Reads files. */
     fun codeIn(m: MailItem): String? {
@@ -736,7 +751,7 @@ object Mail {
     fun searchHere(ref: FolderRef?, query: String, everywhere: Boolean): List<MailItem> {
         val words = MailSearch.words(query)
         val lists = when {
-            everywhere -> (inbox.value + folderLists.value.values.flatten()).filter { ref == null || ref.isUnifiedSpam || it.accountId == ref.accountId }
+            everywhere -> (inbox.value + folderLists.value.values.flatten()).filter { ref == null || ref.isUnified || it.accountId == ref.accountId }
             ref == null -> inbox.value
             else -> folderLists.value[ref.key].orEmpty() + if (ref.fullName.equals("INBOX", true)) inboxes.value[ref.accountId].orEmpty() else emptyList()
         }
@@ -751,7 +766,7 @@ object Mail {
     suspend fun searchServers(ref: FolderRef?, query: String, everywhere: Boolean): Pair<List<MailItem>, String?> = withContext(Dispatchers.IO) {
         val words = MailSearch.words(query)
         val error = java.util.concurrent.atomic.AtomicReference<String?>(null)
-        val hits = accounts.value.filter { ref == null || ref.isUnifiedSpam || it.id == ref.accountId }.map { a ->
+        val hits = accounts.value.filter { ref == null || ref.isUnified || it.id == ref.accountId }.map { a ->
             async {
                 runCatching {
                     val s = Imap.connect(a, password(a))
@@ -760,7 +775,7 @@ object Mail {
                             everywhere && a.isGmail -> listOfNotNull(folderOf(a, s, FolderKind.All)?.fullName ?: "INBOX")
                             everywhere -> listOf("INBOX") + listOfNotNull(folderOf(a, s, FolderKind.Archive)?.fullName, folderOf(a, s, FolderKind.Sent)?.fullName)
                             ref == null -> listOf("INBOX")
-                            ref.isUnifiedSpam -> listOfNotNull(folderOf(a, s, FolderKind.Spam)?.fullName)
+                            ref.isUnified -> listOfNotNull(folderOf(a, s, ref.unifiedKind!!)?.fullName)
                             else -> listOf(ref.fullName)
                         }
                         names.flatMap { n ->

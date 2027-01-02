@@ -264,6 +264,25 @@ object Imap {
     }
 
     /**
+     * Puts [msgs] of a folder that holds everything (Gmail's All mail) in the [inbox] too. What is in the [archive] moves from there, so
+     * it isn't in both.
+     */
+    fun alsoToInbox(all: IMAPFolder, msgs: Array<Message>, archive: IMAPFolder?, inbox: Folder) {
+        val rest = msgs.toMutableList()
+        if (archive != null && archive.exists()) {
+            archive.open(Folder.READ_WRITE)
+            try {
+                for (m in msgs) {
+                    val id = (m as IMAPMessage).messageID?.takeIf { it.isNotBlank() } ?: continue
+                    val there = archive.search(javax.mail.search.MessageIDTerm(id))
+                    if (there.isNotEmpty()) { move(archive, there, inbox); rest.remove(m) }
+                }
+            } finally { runCatching { archive.close(false) } }
+        }
+        if (rest.isNotEmpty()) all.copyMessages(rest.toTypedArray(), inbox)
+    }
+
+    /**
      * Permanently removes [msgs], which must already be flagged \Deleted. With UIDPLUS only they are expunged. Without
      * it a plain EXPUNGE would also remove anything another client flagged \Deleted, so that only happens when
      * [msgs] are the only flagged messages; otherwise they stay flagged (the next client to expunge removes them).

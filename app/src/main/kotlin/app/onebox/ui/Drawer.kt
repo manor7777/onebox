@@ -48,7 +48,7 @@ fun FolderKind.icon(): ImageVector = when (this) {
 }
 
 /**
- * The hamburger menu, a flat panel docked at the side: the unified Inbox and Spam & junk on top, then each account,
+ * The hamburger menu, a flat panel docked at the side: the unified Inbox, Archive and Spam on top, then each account,
  * collapsed to one line until tapped (remembered), opening to its own Inbox and folders.
  */
 @Composable
@@ -79,10 +79,11 @@ fun FolderDrawer(
         DrawerItem(Icons.Outlined.Inbox, "Inbox", selected == null, badge = unread.takeIf { it > 0 }?.toString()) { onSelect(null) }
         // Mail you started and didn't send. Only there when there is some.
         if (drafts.isNotEmpty()) DrawerItem(FolderKind.Drafts.icon(), "Drafts", false, badge = drafts.size.toString(), quietBadge = true, onClick = onDrafts)
-        // One Spam & junk for every account, right under the inbox. Kept in sync quietly in the background (no alerts).
+        if (accounts.isNotEmpty()) DrawerItem(FolderKind.Archive.icon(), FolderRef.unifiedArchive.label, selected?.unifiedKind == FolderKind.Archive) { onSelect(FolderRef.unifiedArchive) }
+        // One Spam (also what a server calls Junk) for every account, right under the inbox. Kept in sync quietly in the background (no alerts).
         if (accounts.isNotEmpty()) {
             val spamUnread = (lists[FolderRef.unifiedSpam.key].orEmpty()).count { !it.seen }
-            DrawerItem(FolderKind.Spam.icon(), FolderRef.unifiedSpam.label, selected?.isUnifiedSpam == true, badge = spamUnread.takeIf { it > 0 }?.toString(), quietBadge = true) {
+            DrawerItem(FolderKind.Spam.icon(), FolderRef.unifiedSpam.label, selected?.unifiedKind == FolderKind.Spam, badge = spamUnread.takeIf { it > 0 }?.toString(), quietBadge = true) {
                 onSelect(FolderRef.unifiedSpam)
             }
         }

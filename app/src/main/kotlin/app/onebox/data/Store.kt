@@ -56,7 +56,7 @@ private data class AccountsFile(val accounts: List<Account> = emptyList(), val s
 data class CacheFile(
     val inbox: Map<String, List<MailItem>> = emptyMap(),
     val folders: Map<String, List<FolderInfo>> = emptyMap(),
-    /** The lists of non-inbox folders and Spam & junk, keyed like Mail.folderLists, so they show at once too. */
+    /** The lists of non-inbox folders and the unified ones, keyed like Mail.folderLists, so they show at once too. */
     val lists: Map<String, List<MailItem>> = emptyMap(),
     val baselines: Map<String, Baseline> = emptyMap(),
 )

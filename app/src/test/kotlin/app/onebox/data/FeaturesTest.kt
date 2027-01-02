@@ -106,6 +106,16 @@ class FeaturesTest {
             assertEquals(t, plain(t))
     }
 
+    @Test fun findsTheArchiveFolder() {
+        fun f(n: String) = FolderInfo(n, n, FolderKind.Archive)
+        assertEquals("INBOX.Archive", Folders.archive(listOf(f("INBOX.Work.Archive"), f("INBOX.Archive")), gmail = false)?.fullName)
+        assertEquals("Archive", Folders.archive(listOf(f("A/Archive"), f("Archive")), gmail = true)?.fullName); assertNull(Folders.archive(listOf(f("A/Archive")), gmail = true))
+        assertEquals(FolderKind.Archive, FolderRef.unifiedArchive.unifiedKind); assertEquals(FolderKind.Spam, FolderRef.unifiedSpam.unifiedKind); assertNull(FolderRef("a", "archive", "").unifiedKind)
+        // All mail keeps what also goes to the inbox.
+        val q = queue(); q.finish(q.add(mail(1).key, MailOp.AlsoInbox, mail(1), 0), ok = true); q.add(mail(2).key, MailOp.AlsoInbox, mail(2), 0)
+        assertEquals(2, q.overlay(listOf(mail(1), mail(2))).size)
+    }
+
     @Test fun longLinksCanBreak() {
         fun b(s: String) = MailHtml.fit(s)
         val url = "https://www.example.com/dp/B0H7?a=maas_adg_58EACC0C89857177A47356B0D29AA391_abs&amp;ref_=aa"

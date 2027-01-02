@@ -16,6 +16,7 @@ import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import app.onebox.data.FolderRef
+import app.onebox.data.Folders
 import app.onebox.data.MailItem
 import app.onebox.data.MailSearch
 import app.onebox.mail.Mail
@@ -25,7 +26,17 @@ import kotlinx.coroutines.launch
 /** One search, kept while you open what it found. [folder] is the list it was started from (null = the unified inbox). */
 class SearchState(val folder: FolderRef?) {
     var query by mutableStateOf("")
-    var everywhere by mutableStateOf(false)
+    var everywhere by mutableStateOf(false); private set
+    /** Looking in [archive] rather than in [folder]. */
+    var inArchive by mutableStateOf(false); private set
+    /** The archive that goes with [folder]: of its account, or of all. Null if it is one itself or there is none. */
+    val archive: FolderRef? = when {
+        folder == null -> FolderRef.unifiedArchive
+        folder.isUnified -> FolderRef.unifiedArchive.takeIf { it != folder }
+        else -> Mail.folders.value[folder.accountId]?.let { l -> Folders.archive(l, Mail.accounts.value.firstOrNull { it.id == folder.accountId }?.isGmail == true) }
+            ?.takeIf { it.fullName != folder.fullName }?.let { FolderRef(folder.accountId, it.fullName, "Archive") }
+    }
+    private val where get() = if (inArchive) archive else folder
     var busy by mutableStateOf(false)
     /** What the servers were last asked; null if they weren't yet. */
     var asked by mutableStateOf<String?>(null)
@@ -37,12 +48,12 @@ class SearchState(val folder: FolderRef?) {
     fun type(q: String) {
         query = q
         stop()
-        Mail.found.value = Mail.searchHere(folder, q, everywhere)
+        Mail.found.value = Mail.searchHere(where, q, everywhere)
     }
 
-    fun scope(all: Boolean) {
-        if (all == everywhere) return
-        everywhere = all
+    fun scope(all: Boolean, archived: Boolean = false) {
+        if (all == everywhere && archived == inArchive) return
+        everywhere = all; inArchive = archived
         val again = asked != null
         type(query)
         if (again) ask()
@@ -54,9 +65,9 @@ class SearchState(val folder: FolderRef?) {
         if (MailSearch.words(q).isEmpty()) return
         stop()
         busy = true; asked = q
-        val all = everywhere
+        val all = everywhere; val ref = where
         job = Mail.scope.launch(kotlinx.coroutines.Dispatchers.Main) {
-            val (hits, e) = Mail.searchServers(folder, q, all)
+            val (hits, e) = Mail.searchServers(ref, q, all)
             Mail.found.value = MailSearch.unique(MailSearch.merge(Mail.found.value, hits))
             error = e; busy = false
         }
@@ -83,7 +94,8 @@ fun SearchScreen(state: SearchState, onBack: () -> Unit, onOpen: (MailItem) -> U
                 Field(state.query, state::type, "Name, subject or words", KeyboardType.Text, trailing = { if (state.query.isNotBlank()) TextAction("Search") { ask() } }, onSearch = { ask() })
             }
             Wrap {
-                ChoiceChip(!state.everywhere, state.folder?.label ?: "Inbox") { state.scope(false) }
+                ChoiceChip(!state.everywhere && !state.inArchive, state.folder?.label ?: "Inbox") { state.scope(false) }
+                if (state.archive != null) ChoiceChip(state.inArchive, "Archive") { state.scope(false, archived = true) }
                 ChoiceChip(state.everywhere, "All mail") { state.scope(true) }
             }
         }

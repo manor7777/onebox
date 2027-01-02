@@ -7,7 +7,12 @@ import java.nio.file.Files
 import java.nio.file.StandardCopyOption
 
 enum class MailOp {
-    Archive, Delete, NotSpam, Read, Unread, Star, Unstar;
+    Archive, Delete,
+    /** Out of the folder it is in and back to the inbox. */
+    NotSpam,
+    /** To the inbox from Gmail's All mail, where it also stays. */
+    AlsoInbox,
+    Read, Unread, Star, Unstar;
 
     /** Takes the message out of the folder it is in. */
     val removes get() = this == Archive || this == Delete || this == NotSpam
@@ -97,6 +102,7 @@ class ActionQueue(private val file: File) {
             var r = m
             for (p in byKey[m.key].orEmpty()) r = when (p.op) {
                 MailOp.Archive, MailOp.Delete, MailOp.NotSpam -> return@mapNotNull null
+                MailOp.AlsoInbox -> r
                 MailOp.Read -> r.copy(seen = true)
                 MailOp.Unread -> r.copy(seen = false)
                 MailOp.Star -> r.copy(flagged = true)

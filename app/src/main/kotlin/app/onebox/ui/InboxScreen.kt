@@ -77,7 +77,7 @@ fun InboxScreen(
     val busy = if (folder == null) refreshing else loading == folder.key
     val multi = accounts.size > 1
     val folders by Mail.folders.collectAsStateWithLifecycle()
-    val spam = folder != null && (folder.isUnifiedSpam || folders[folder.accountId]?.firstOrNull { it.fullName == folder.fullName }?.kind == app.onebox.data.FolderKind.Spam)
+    val kind = folder?.let { it.unifiedKind ?: folders[it.accountId]?.firstOrNull { f -> f.fullName == it.fullName }?.kind }
     val swipeLeft by Mail.prefs.swipeLeft.collectAsStateWithLifecycle()
     val swipeRight by Mail.prefs.swipeRight.collectAsStateWithLifecycle()
     val densityId by Mail.prefs.density.collectAsStateWithLifecycle()
@@ -94,7 +94,7 @@ fun InboxScreen(
                     if (accounts.isNotEmpty()) SquareButton(Icons.Outlined.Search, "Search", onClick = onSearch)
                 }
                 // Whose folder this is.
-                if (folder != null && multi && !folder.isUnifiedSpam) byId[folder.accountId]?.let { a ->
+                if (folder != null && multi && !folder.isUnified) byId[folder.accountId]?.let { a ->
                     AccountTag(a, Modifier.padding(start = Gutter, end = Gutter, bottom = 8.dp))
                 }
                 // Say so when an account isn't receiving push right now.
@@ -122,7 +122,8 @@ fun InboxScreen(
                                 when {
                                     busy -> "Loading…"
                                     unreadOnly -> "No unread mail."
-                                    spam -> "No spam. Hurray!"
+                                    kind == app.onebox.data.FolderKind.Spam -> "No spam. Hurray!"
+                                    kind == app.onebox.data.FolderKind.Archive -> "Nothing archived yet."
                                     folder == null -> "Your inbox is empty."
                                     else -> "Nothing in this folder."
                                 },
@@ -132,7 +133,7 @@ fun InboxScreen(
                         grouped -> {
                             // A heading per day, then that day's mail as flat rows with hairlines between.
                             val inInbox = folder == null || folder.fullName.equals("INBOX", true)
-                            val showAccount = multi && (folder == null || folder.isUnifiedSpam)
+                            val showAccount = multi && (folder == null || folder.isUnified)
                             val sections = items.groupBy { TextUtil.dayLabel(it.date) }
                             sections.entries.forEachIndexed { si, (label, list) ->
                                 item(key = "day:$label") { DayHeading(label, first = si == 0) }
@@ -147,7 +148,7 @@ fun InboxScreen(
                         }
                         else -> items(items, key = { it.key }) { m ->
                             SwipeActions(m, inInbox = folder == null || folder.fullName.equals("INBOX", true), left = swipeLeft, right = swipeRight, shape = MaterialTheme.shapes.medium, onToggleRead = ::toggleRead) {
-                                MailRow(m, byId[m.accountId], showAccount = multi && (folder == null || folder.isUnifiedSpam), d = density) { open(m) }
+                                MailRow(m, byId[m.accountId], showAccount = multi && (folder == null || folder.isUnified), d = density) { open(m) }
                             }
                         }
                     }
@@ -307,7 +308,7 @@ fun AccountTag(a: Account, modifier: Modifier = Modifier) {
 @Composable
 private fun freshCode(m: MailItem): String? {
     if (System.currentTimeMillis() - m.date > 24 * 3600_000L) return null
-    return produceState<String?>(null, m.key, m.snippet) { value = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) { Mail.codeIn(m) } }.value
+    return produceState(Mail.knownCode(m), m.key, m.snippet) { value = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) { Mail.codeIn(m) } }.value
 }
 
 /** Copies a login code without opening anything. */

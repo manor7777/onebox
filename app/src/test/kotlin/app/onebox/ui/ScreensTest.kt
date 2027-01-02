@@ -20,6 +20,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.toArgb
+import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.onNodeWithContentDescription
@@ -326,17 +327,57 @@ class ScreensTest {
         Mail.bodies.put(home.id, long.key, Body(null, "Hi Sam. " + "Welcome back. ".repeat(30) + "Your login code is 707122", emptyList()))
         val fresh = mail(work, 202, "Example", "482913 is your verification code", "", 9, seen = true)
         val old = mail(home, 203, "Old", "555111 is your login code", "Yesterday's", 3000, seen = true)
+        // Looked up beforehand: under test, rows that look them up at once write state from several threads, which loses updates. (A phone has one.)
+        assertEquals("707122", Mail.codeIn(long)); assertEquals("482913", Mail.codeIn(fresh)); Mail.codeIn(old)
         var mode by mutableStateOf("dark"); var opened = 0
         rule.setContent { OneboxTheme(DEFAULT_ACCENT, mode, CORNERS_SQUARE) { Surface(color = MaterialTheme.colorScheme.background) { androidx.compose.foundation.layout.Column(Modifier.fillMaxSize()) {
             listOf(long, fresh, old).forEachIndexed { i, m -> ListRow(m, if (m.accountId == home.id) home else work, true, RowDensity.Default, i > 0) { opened++ } }
             MailRow(long, home, true) { opened++ }
         } } } }
-        rule.waitUntil(5000) { rule.onAllNodesWithText("Copy code: 707122").fetchSemanticsNodes().size == 2 && rule.onAllNodesWithText("Copy code: 482913").fetchSemanticsNodes().size == 1 }
+        rule.onAllNodesWithText("Copy code: 707122").assertCountEquals(2); rule.onAllNodesWithText("Copy code: 482913").assertCountEquals(1)
         rule.onNodeWithText("Copy code: 555111").assertDoesNotExist()
         save("copy-code"); mode = "light"; save("copy-code-light")
         rule.onAllNodesWithText("Copy code: 707122")[0].performClick()
         assertEquals("707122", ctx.getSystemService(android.content.ClipboardManager::class.java).primaryClip!!.getItemAt(0).text.toString())
         assertEquals(0, opened)
+    }
+
+    @Test fun archiveIsOneListAndMailCanGoBack() {
+        fun <T> state(name: String) = Mail::class.java.getDeclaredField(name).apply { isAccessible = true }.get(Mail) as kotlinx.coroutines.flow.MutableStateFlow<T>
+        val folders = state<Map<String, List<FolderInfo>>>("folders"); val lists = state<Map<String, List<MailItem>>>("folderLists")
+        val was = folders.value
+        folders.value = was.mapValues { it.value + FolderInfo("Archive", "Archive", FolderKind.Archive) }
+        val a = mail(home, 301, "Maya Lind", "Boat trip photos", "The best ones from Sunday", 60, seen = true, folder = "Archive")
+        val b = mail(work, 302, "Northwind Accounts", "Invoice 2044", "Paid, thank you", 90, seen = true, folder = "Archive")
+        lists.value += FolderRef.unifiedArchive.key to listOf(a, b)
+        draw("archive") { Box(Modifier.fillMaxSize()) { Inbox(FolderRef.unifiedArchive); UndoBar(Modifier.align(Alignment.BottomCenter)) } }
+        rule.onNodeWithText("Boat trip photos").assertIsDisplayed(); rule.onNodeWithText("Invoice 2044").assertIsDisplayed()
+        // Search offers it beside the inbox.
+        val s = SearchState(null); s.type("boat"); assertEquals(0, Mail.found.value.count { it.key == a.key })
+        s.scope(false, archived = true); assertEquals(listOf(a.key), Mail.found.value.map { it.key }); s.type(""); s.scope(false)
+        assertEquals("Archive", SearchState(FolderRef(home.id, "INBOX", "Inbox")).archive!!.fullName); assertEquals(null, SearchState(FolderRef.unifiedArchive).archive)
+        // Back to the inbox, and undone: in the list again.
+        rule.runOnUiThread { Mail.toInbox(a) }
+        rule.waitUntil(3000) { lists.value[FolderRef.unifiedArchive.key]!!.none { it.key == a.key } }
+        assertEquals("Moved to the inbox", Mail.undo.value!!.label)
+        rule.runOnUiThread { Mail.undo.value!!.undo(); Mail.undo.value = null }
+        rule.waitUntil(3000) { lists.value[FolderRef.unifiedArchive.key]!!.any { it.key == a.key } }
+        lists.value -= FolderRef.unifiedArchive.key; folders.value = was
+    }
+
+    @Test fun archivedMailHasAMoveToInboxButton() {
+        fun <T> state(name: String) = Mail::class.java.getDeclaredField(name).apply { isAccessible = true }.get(Mail) as kotlinx.coroutines.flow.MutableStateFlow<T>
+        val folders = state<Map<String, List<FolderInfo>>>("folders"); val was = folders.value
+        folders.value = was.mapValues { it.value + FolderInfo("Archive", "Archive", FolderKind.Archive) }
+        val a = mail(home, 303, "Maya Lind", "Boat trip photos", "", 60, seen = true, folder = "Archive")
+        Mail.bodies.put(home.id, a.key, Body(null, "The best ones from Sunday", emptyList(), "", ""))
+        Mail.found.value = listOf(a); var back = 0
+        draw("archived-message", "light") { MessageScreen(a.key, { back++ }, { _, _, _ -> }, { _, _ -> }) }
+        save("archived-message")
+        rule.onNodeWithContentDescription("Archive").assertDoesNotExist()
+        rule.onNodeWithContentDescription("Move to inbox").performClick()
+        assertEquals(1, back); assertEquals("Moved to the inbox", Mail.undo.value!!.label)
+        rule.runOnUiThread { Mail.undo.value!!.undo(); Mail.undo.value = null; Mail.found.value = emptyList() }; folders.value = was
     }
 
     @Test fun sweepingIsUndoneAsOne() {
