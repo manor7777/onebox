@@ -7,6 +7,8 @@ import android.webkit.WebResourceRequest
 import android.webkit.WebView
 import android.webkit.WebViewClient
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.layout.*
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.ArrowBack
@@ -17,6 +19,7 @@ import androidx.compose.material.icons.filled.Star
 import androidx.compose.material.icons.outlined.Archive
 import androidx.compose.material.icons.outlined.AttachFile
 import androidx.compose.material.icons.outlined.Delete
+import androidx.compose.material.icons.outlined.Close
 import androidx.compose.material.icons.outlined.Download
 import androidx.compose.material.icons.outlined.ExpandMore
 import androidx.compose.material.icons.outlined.NotificationsOff
@@ -47,6 +50,7 @@ import app.onebox.data.MailItem
 import app.onebox.data.Reply
 import app.onebox.data.TextUtil
 import app.onebox.mail.Body
+import app.onebox.data.Quiet
 import app.onebox.mail.Imap
 import app.onebox.mail.Mail
 import kotlinx.coroutines.launch
@@ -117,6 +121,7 @@ private fun ColumnScope.Message(
     }
     Hairline(Modifier.padding(vertical = 16.dp))
     val quiet = m.fromAddr.trim().lowercase() in Mail.prefs.quietSenders.collectAsStateWithLifecycle().value
+    val quietSubject = Quiet.isQuiet(m.fromAddr, m.subject, emptySet(), Mail.prefs.quietSubjects.collectAsStateWithLifecycle().value)
     val new by produceState(false, m.key) { value = !spam && Mail.isNewSender(m) }
     var aboutSender by remember { mutableStateOf(false) }
     if (aboutSender) SenderDialog(m, quiet, sweepable = !spam, onClose = { aboutSender = false }, onSwept = { aboutSender = false; onBack() })
@@ -126,7 +131,7 @@ private fun ColumnScope.Message(
         Column(Modifier.padding(start = 14.dp).weight(1f)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Text(m.fromName, Modifier.weight(1f, fill = false), style = MaterialTheme.typography.titleMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                if (quiet) androidx.compose.material3.Icon(Icons.Outlined.NotificationsOff, "Quiet: no notifications", Modifier.padding(start = 6.dp).size(16.dp), tint = MaterialTheme.colorScheme.onSurfaceVariant)
+                if (quiet || quietSubject) androidx.compose.material3.Icon(Icons.Outlined.NotificationsOff, "Quiet: no notifications", Modifier.padding(start = 6.dp).size(16.dp), tint = MaterialTheme.colorScheme.onSurfaceVariant)
                 androidx.compose.material3.Icon(Icons.Outlined.ExpandMore, null, Modifier.padding(start = 2.dp).size(18.dp), tint = MaterialTheme.colorScheme.onSurfaceVariant)
             }
             Small(m.fromAddr, maxLines = 1)
@@ -169,9 +174,10 @@ private fun SenderDialog(m: MailItem, quiet: Boolean, sweepable: Boolean, onClos
     var looking by remember { mutableStateOf(sweepable) }
     val theirs by produceState<List<MailItem>?>(null) { if (sweepable) value = Mail.fromSender(m); looking = false }
     PlainDialog(m.fromName, onClose, buttons = { SolidButton("Done", onClick = onClose) }) {
-        Column(verticalArrangement = Arrangement.spacedBy(16.dp)) {
+        Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(16.dp)) {
             Small(m.fromAddr)
-            SwitchRow("Quiet", "Their mail still arrives, without a notification.", quiet) { Mail.prefs.setQuiet(m.fromAddr, it) }
+            SwitchRow("Quiet", "All their mail still arrives, without a notification.", quiet) { Mail.prefs.setQuiet(m.fromAddr, it) }
+            if (!quiet) QuietSubjects(m, theirs)
             if (sweepable) {
                 val n = theirs?.size ?: 0
                 LineButton(
@@ -185,6 +191,42 @@ private fun SenderDialog(m: MailItem, quiet: Boolean, sweepable: Boolean, onClos
                         else -> "Nothing from this address is in the inbox, apart from starred mail."
                     },
                 )
+            }
+        }
+    }
+}
+
+/** Quiet for some of a sender's mail only, by words in the subject. [theirs] is their mail in the inbox, to show what the words would match. */
+@Composable
+internal fun QuietSubjects(m: MailItem, theirs: List<MailItem>?) {
+    val sender = m.fromAddr.trim().lowercase()
+    val rules = Mail.prefs.quietSubjects.collectAsStateWithLifecycle().value.filter { Quiet.senderOf(it) == sender }.sorted()
+    var words by androidx.compose.runtime.saveable.rememberSaveable(m.key) { mutableStateOf<String?>(null) }
+    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+        if (rules.isNotEmpty()) Column {
+            Small("Quiet when the subject has:")
+            for (r in rules) Row(Modifier.fillMaxWidth().heightIn(min = 48.dp), verticalAlignment = Alignment.CenterVertically) {
+                Text(Quiet.wordsOf(r), Modifier.weight(1f), color = MaterialTheme.colorScheme.onSurface, style = MaterialTheme.typography.bodyMedium, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                androidx.compose.material3.IconButton({ Mail.prefs.setQuietSubject(r, false) }) { androidx.compose.material3.Icon(Icons.Outlined.Close, "Remove ${Quiet.wordsOf(r)}", Modifier.size(20.dp)) }
+            }
+        }
+        val w = words
+        if (w == null) LineButton(if (rules.isEmpty()) "Quiet by subject" else "Add a subject", icon = Icons.Outlined.NotificationsOff) { words = Quiet.suggest(m.subject) }
+        else {
+            val rule = Quiet.rule(sender, w)
+            Field(w, { words = it }, "Words in the subject", androidx.compose.ui.text.input.KeyboardType.Text)
+            val n = theirs?.count { Quiet.hits(it.subject, w) }
+            Small(
+                when {
+                    rule == null -> "At least ${Quiet.MIN} letters."
+                    !Quiet.hits(m.subject, w) -> "This message's subject doesn't have these words."
+                    n != null && theirs.size > 1 -> "Matches $n of their ${theirs.size} messages in your inbox. The rest still notify you."
+                    else -> "Only mail with these words together in the subject is quiet. The rest still notifies you."
+                },
+            )
+            Wrap {
+                SolidButton("Make quiet", enabled = rule != null) { rule?.let { Mail.prefs.setQuietSubject(it, true) }; words = null }
+                TextAction("Cancel") { words = null }
             }
         }
     }

@@ -64,7 +64,7 @@ object Notifier {
      */
     fun newMail(a: Account, items: List<MailItem>) {
         val ctx = Mail.app
-        val loud = items.filter { it.fromAddr.trim().lowercase() !in Mail.prefs.quietSenders.value }
+        val loud = items.filterNot(Mail.prefs::isQuiet)
         if (loud.isEmpty() || !allowed(ctx)) return
         val nm = manager(ctx)
         val acct = if (a.nickname.isBlank()) a.email else "${a.nickname} · ${a.email}"

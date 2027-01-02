@@ -106,6 +106,16 @@ class FeaturesTest {
             assertEquals(t, plain(t))
     }
 
+    @Test fun quietBySubjectLeavesTheRestLoud() {
+        val rules = setOf(Quiet.rule(" Status@Example.com ", "  Maintenance   in progress ")!!)
+        fun q(from: String, subject: String) = Quiet.isQuiet(from, subject, setOf("loud@example.com"), rules)
+        assertTrue(q("status@example.com", "[EU] MAINTENANCE in  progress: 4 Jan")); assertTrue(q("loud@example.com", "Anything"))
+        assertFalse(q("status@example.com", "You logged in on another device")); assertFalse(q("status@example.com", "Maintenance is in progress")); assertFalse(q("other@example.com", "Maintenance in progress"))
+        assertNull(Quiet.rule("a@b.c", " a ")); assertNull(Quiet.rule("", "words")); assertEquals("status@example.com", Quiet.senderOf(rules.first()))
+        for ((s, w) in listOf("Maintenance in Progress" to "Maintenance in Progress", "Ticket #4821: Maintenance in progress" to "Maintenance in progress", "Re: Your order 12-55 has shipped" to "has shipped", "482913" to "482913", "" to ""))
+            assertEquals(w, Quiet.suggest(s))
+    }
+
     @Test fun findsTheArchiveFolder() {
         fun f(n: String) = FolderInfo(n, n, FolderKind.Archive)
         assertEquals("INBOX.Archive", Folders.archive(listOf(f("INBOX.Work.Archive"), f("INBOX.Archive")), gmail = false)?.fullName)

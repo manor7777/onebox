@@ -165,6 +165,15 @@ class Prefs(ctx: Context) {
         sp.edit().putStringSet("quiet_senders", now).apply()
     }
 
+    /** Senders of whom only some subjects are quiet, as [Quiet.rule]s. */
+    val quietSubjects = MutableStateFlow(sp.getStringSet("quiet_subjects", emptySet())!!.toSet())
+    fun setQuietSubject(rule: String, on: Boolean) {
+        val now = quietSubjects.value.let { l -> l.filterNot { it.equals(rule, ignoreCase = true) }.toSet().let { if (on) it + rule else it } }
+        quietSubjects.value = now
+        sp.edit().putStringSet("quiet_subjects", now).apply()
+    }
+    fun isQuiet(m: MailItem) = Quiet.isQuiet(m.fromAddr, m.subject, quietSenders.value, quietSubjects.value)
+
     /** Senders the mail servers said have written before, so they are only asked once. */
     private val known = java.util.Collections.synchronizedSet(LinkedHashSet(sp.getString("known_senders", null).orEmpty().lines()))
     fun isKnown(addr: String) = addr.trim().lowercase() in known

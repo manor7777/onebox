@@ -102,7 +102,7 @@ Newsletters that say how to leave them get an **Unsubscribe** button. After you 
 <td valign="top">
 
 ### 🤫 Less noise
-Tap a sender in a message to make them **quiet** (their mail arrives without a notification) or to **archive everything** they have in your inbox, with Undo. Mail from an address that never wrote before is marked *New sender*, which helps to spot fakes.
+Tap a sender in a message to make them **quiet** (their mail arrives without a notification), to do so only for **some subjects** (*Maintenance in progress*, but not *You logged in*), or to **archive everything** they have in your inbox, with Undo. Mail from an address that never wrote before is marked *New sender*, which helps to spot fakes.
 
 </td>
 </tr>

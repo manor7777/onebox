@@ -40,6 +40,7 @@ import androidx.core.content.ContextCompat
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LifecycleEventEffect
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import app.onebox.data.Quiet
 import app.onebox.data.Account
 import app.onebox.data.PushStatus
 import app.onebox.mail.Mail
@@ -121,7 +122,9 @@ fun SettingsScreen(onBack: () -> Unit, onAddAccount: () -> Unit) {
                 okText = "New mail is notified.", fixText = "Off: Onebox can't tell you about new mail. Tap to allow.",
             ) { askNotif.launch(Manifest.permission.POST_NOTIFICATIONS) }
             val quiet by Mail.prefs.quietSenders.collectAsStateWithLifecycle()
-            if (quiet.isNotEmpty()) SendersRow("Quiet senders", "No notifications from", quiet.size) { showQuiet = true }
+            val subjects by Mail.prefs.quietSubjects.collectAsStateWithLifecycle()
+            val n = (quiet + subjects.map(Quiet::senderOf)).size
+            if (n > 0) SendersRow("Quiet senders", if (subjects.isEmpty()) "No notifications from" else "No or fewer notifications from", n) { showQuiet = true }
         }
 
         Section("Swipe actions") {
@@ -274,9 +277,7 @@ fun SettingsScreen(onBack: () -> Unit, onAddAccount: () -> Unit) {
     }
 
     if (showSenders) PlainDialog("Allowed senders", { showSenders = false }, buttons = { SolidButton("Done") { showSenders = false } }) { AllowedSenders() }
-    if (showQuiet) PlainDialog("Quiet senders", { showQuiet = false }, buttons = { SolidButton("Done") { showQuiet = false } }) {
-        SenderList(Mail.prefs.quietSenders.collectAsStateWithLifecycle().value) { Mail.prefs.setQuiet(it, false) }
-    }
+    if (showQuiet) PlainDialog("Quiet senders", { showQuiet = false }, buttons = { SolidButton("Done") { showQuiet = false } }) { QuietSenders() }
 
     removing?.let { a ->
         PlainDialog(
@@ -305,6 +306,15 @@ private fun SendersRow(title: String, about: String, count: Int, onClick: () -> 
 @Composable
 internal fun AllowedSenders() = SenderList(Mail.prefs.trustedSenders.collectAsStateWithLifecycle().value) { Mail.prefs.setTrusted(it, false) }
 
+/** The senders that are quiet, and those that are for some subjects. */
+@Composable
+internal fun QuietSenders() {
+    val senders by Mail.prefs.quietSenders.collectAsStateWithLifecycle()
+    val rules by Mail.prefs.quietSubjects.collectAsStateWithLifecycle()
+    val bySubject = rules.associateBy { "${Quiet.senderOf(it)}: “${Quiet.wordsOf(it)}”" }
+    SenderList(senders + bySubject.keys) { l -> bySubject[l]?.let { Mail.prefs.setQuietSubject(it, false) } ?: Mail.prefs.setQuiet(l, false) }
+}
+
 /** Senders, each with a way to remove it, and a search once the list is long. */
 @Composable
 private fun SenderList(trusted: Set<String>, onRemove: (String) -> Unit) {
@@ -317,7 +327,7 @@ private fun SenderList(trusted: Set<String>, onRemove: (String) -> Unit) {
         LazyColumn(Modifier.fillMaxWidth().heightIn(max = 360.dp)) {
             items(shown, key = { it }) { addr ->
                 Row(Modifier.fillMaxWidth().heightIn(min = 48.dp), verticalAlignment = Alignment.CenterVertically) {
-                    Text(addr, Modifier.weight(1f), color = MaterialTheme.colorScheme.onSurface, style = MaterialTheme.typography.bodyMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    Text(addr, Modifier.weight(1f), color = MaterialTheme.colorScheme.onSurface, style = MaterialTheme.typography.bodyMedium, maxLines = 2, overflow = TextOverflow.Ellipsis)
                     IconButton({ onRemove(addr) }) { Icon(Icons.Outlined.Close, "Remove $addr", Modifier.size(20.dp)) }
                 }
             }

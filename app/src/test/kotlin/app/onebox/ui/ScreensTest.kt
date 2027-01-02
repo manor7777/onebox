@@ -321,6 +321,23 @@ class ScreensTest {
         Mail.prefs.setQuiet("atlas.weekly@example.com", false)
     }
 
+    @Test fun someSubjectsOfASenderCanBeQuiet() {
+        val m = mail(home, 401, "Hosting Co", "Maintenance in progress #4821", "", 5, seen = false); val other = m.copy(uid = 402, subject = "You logged in on another device")
+        var mode by mutableStateOf("light"); var list by mutableStateOf(false)
+        rule.setContent { OneboxTheme(DEFAULT_ACCENT, mode, CORNERS_SQUARE) { Surface(color = MaterialTheme.colorScheme.background) { if (list) QuietSenders() else QuietSubjects(m, listOf(m, other)) } } }
+        rule.onNodeWithText("Quiet by subject").performClick()
+        rule.onNodeWithText("Maintenance in progress").assertIsDisplayed()
+        rule.onNodeWithText("Matches 1 of their 2 messages in your inbox. The rest still notify you.").assertIsDisplayed()
+        save("quiet-subject"); mode = "dark"; save("quiet-subject-dark")
+        rule.onNodeWithText("Make quiet").performClick()
+        rule.onNodeWithText("Add a subject").assertIsDisplayed(); save("quiet-subject-set")
+        assertEquals(true, Mail.prefs.isQuiet(m)); assertEquals(false, Mail.prefs.isQuiet(other))
+        list = true
+        rule.onNodeWithText("hosting.co@example.com: “Maintenance in progress”").assertIsDisplayed()
+        rule.onNodeWithContentDescription("Remove hosting.co@example.com: “Maintenance in progress”").performClick()
+        assertEquals(emptySet<String>(), Mail.prefs.quietSubjects.value)
+    }
+
     @Test fun loginCodesCanBeCopiedFromTheList() {
         val ctx = RuntimeEnvironment.getApplication()
         val long = mail(home, 201, "Peak Design", "Sign in to Peak Design", "Hi Sam", 3, seen = false)
@@ -400,12 +417,13 @@ class ScreensTest {
         app.onebox.push.Notifier.channels(ctx)
         fun m(uid: Long, from: String, subject: String) = mail(home, uid, from, subject, "", 0, seen = false)
         Mail.prefs.setQuiet("loud.shop@example.com", true)
-        app.onebox.push.Notifier.newMail(home, listOf(m(101, "Bank", "482913 is your login code"), m(102, "Loud Shop", "Sale"), m(103, "Maya", "Hello")))
+        val quietRule = app.onebox.data.Quiet.rule("hosting.co@example.com", "maintenance in progress")!!; Mail.prefs.setQuietSubject(quietRule, true)
+        app.onebox.push.Notifier.newMail(home, listOf(m(101, "Bank", "482913 is your login code"), m(102, "Loud Shop", "Sale"), m(103, "Maya", "Hello"), m(104, "Hosting Co", "Maintenance in progress"), m(105, "Hosting Co", "You logged in on another device")))
         fun buttons(uid: Long) = nm.activeNotifications.firstOrNull { it.tag == MailItem.keyOf(home.id, "INBOX", uid) }?.notification?.actions?.map { it.title.toString() }
-        assertEquals(listOf("Copy 482913", "Mark as read", "Archive"), buttons(101)); assertEquals(null, buttons(102)); assertEquals(listOf("Mark as read", "Archive", "Reply"), buttons(103))
+        assertEquals(listOf("Copy 482913", "Mark as read", "Archive"), buttons(101)); assertEquals(null, buttons(102)); assertEquals(null, buttons(104)); assertEquals(3, buttons(105)!!.size); assertEquals(listOf("Mark as read", "Archive", "Reply"), buttons(103))
         app.onebox.push.NotificationActions().onReceive(ctx, android.content.Intent(app.onebox.push.NotificationActions.COPY).putExtra("open_key", "k").putExtra("code", "482913"))
         assertEquals("482913", ctx.getSystemService(android.content.ClipboardManager::class.java).primaryClip!!.getItemAt(0).text.toString())
-        Mail.prefs.setQuiet("loud.shop@example.com", false); nm.cancelAll()
+        Mail.prefs.setQuietSubject(quietRule, false); Mail.prefs.setQuiet("loud.shop@example.com", false); nm.cancelAll()
     }
 
     @Test fun mailingListsCanBeLeft() {
