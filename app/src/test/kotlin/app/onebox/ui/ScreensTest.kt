@@ -193,14 +193,24 @@ class ScreensTest {
         rule.onNodeWithText("Allowed senders").performScrollTo()
         save("settings-images")
         rule.onNodeWithText("Allowed senders").performClick()
-        rule.onNodeWithText("Find a sender").performTextInput("news7")
-        rule.onNodeWithContentDescription("Remove news7@example.com").performClick()
-        rule.onNodeWithText("No sender matches.").assertIsDisplayed()
+        rule.onNodeWithContentDescription("Remove news10@example.com").performClick()
+        rule.onNodeWithText("news10@example.com").assertDoesNotExist()
         assertEquals(29, Mail.prefs.trustedSenders.value.size)
+        rule.onNodeWithText("Done").performClick()
+        rule.onNodeWithText("Images always show for 29 senders").assertIsDisplayed()
         trust(0)
     }
 
-    @Test fun allowedSenders() { trust(30); draw("allowed-senders", "light") { AllowedSenders() }; trust(0) }
+    /** Outside its dialog: Robolectric never goes idle once a text field inside a dialog has the focus. */
+    @Test fun allowedSendersCanBeSearched() {
+        trust(30)
+        draw("allowed-senders", "light") { AllowedSenders() }
+        rule.onNodeWithText("Find a sender").performTextInput("news7")
+        rule.onNodeWithText("news10@example.com").assertDoesNotExist()
+        rule.onNodeWithContentDescription("Remove news7@example.com").performClick()
+        rule.onNodeWithText("No sender matches.").assertIsDisplayed()
+        trust(0)
+    }
 
     @Test fun plainTextIsReadableInEveryMode() {
         val seen = mutableListOf<Pair<Int, Int>>()
