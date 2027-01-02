@@ -12,10 +12,14 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.Check
+import androidx.compose.material.icons.outlined.ChevronRight
+import androidx.compose.material.icons.outlined.Close
 import androidx.compose.material.icons.outlined.PersonAdd
 import androidx.compose.material.icons.outlined.WarningAmber
 import androidx.compose.material3.*
@@ -29,6 +33,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
@@ -54,6 +59,7 @@ fun SettingsScreen(onBack: () -> Unit, onAddAccount: () -> Unit) {
     val theme by Mail.prefs.theme.collectAsStateWithLifecycle()
     var removing by remember { mutableStateOf<Account?>(null) }
     var confirmImages by remember { mutableStateOf(false) }
+    var showSenders by remember { mutableStateOf(false) }
     // Re-read system state when coming back from Android's settings.
     var tick by remember { mutableIntStateOf(0) }
     LifecycleEventEffect(Lifecycle.Event.ON_RESUME) { tick++ }
@@ -201,14 +207,16 @@ fun SettingsScreen(onBack: () -> Unit, onAddAccount: () -> Unit) {
                 "Warning: senders and advertisers can see when you open their mail, roughly where you are, and which device you use.",
                 style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error,
             )
-            if (trusted.isNotEmpty()) {
-                Text("Always shown for ${trusted.size} sender${if (trusted.size == 1) "" else "s"}", style = MaterialTheme.typography.titleMedium)
-                trusted.sorted().forEach { addr ->
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        Text(addr, Modifier.weight(1f), style = MaterialTheme.typography.bodySmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                        LineButton("Remove", color = MaterialTheme.colorScheme.error) { Mail.prefs.setTrusted(addr, false) }
-                    }
+            // One row however many there are: the list itself opens over the page.
+            if (trusted.isNotEmpty()) Row(
+                Modifier.fillMaxWidth().heightIn(min = 44.dp).clickable(role = Role.Button) { showSenders = true },
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                    Text("Allowed senders", style = MaterialTheme.typography.titleMedium)
+                    Small("Images always show for ${trusted.size} sender${if (trusted.size == 1) "" else "s"}")
                 }
+                Icon(Icons.Outlined.ChevronRight, null, Modifier.size(20.dp), tint = MaterialTheme.colorScheme.onSurfaceVariant)
             }
         }
 
@@ -272,6 +280,8 @@ fun SettingsScreen(onBack: () -> Unit, onAddAccount: () -> Unit) {
         )
     }
 
+    if (showSenders) PlainDialog("Allowed senders", { showSenders = false }, buttons = { SolidButton("Done") { showSenders = false } }) { AllowedSenders() }
+
     removing?.let { a ->
         PlainDialog(
             "Remove ${a.email}?", { removing = null },
@@ -280,6 +290,27 @@ fun SettingsScreen(onBack: () -> Unit, onAddAccount: () -> Unit) {
                 SolidButton("Remove") { Mail.removeAccount(a.id); removing = null; Push.ensure(ctx) }
             },
         ) { Text("Its mail disappears from Onebox and the app password is deleted from this phone. Nothing is deleted on the server.") }
+    }
+}
+
+/** The senders whose images always show, each with a way to remove it, and a search once the list is long. */
+@Composable
+internal fun AllowedSenders() {
+    val trusted by Mail.prefs.trustedSenders.collectAsStateWithLifecycle()
+    var find by remember { mutableStateOf("") }
+    val searchable = trusted.size > 6
+    val shown = remember(trusted, find, searchable) { trusted.filter { !searchable || it.contains(find.trim(), ignoreCase = true) }.sorted() }
+    Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+        if (searchable) Field(find, { find = it }, "Find a sender", KeyboardType.Email)
+        if (shown.isEmpty()) Small(if (trusted.isEmpty()) "No senders left." else "No sender matches.")
+        LazyColumn(Modifier.fillMaxWidth().heightIn(max = 360.dp)) {
+            items(shown, key = { it }) { addr ->
+                Row(Modifier.fillMaxWidth().heightIn(min = 48.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Text(addr, Modifier.weight(1f), color = MaterialTheme.colorScheme.onSurface, style = MaterialTheme.typography.bodyMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    IconButton({ Mail.prefs.setTrusted(addr, false) }) { Icon(Icons.Outlined.Close, "Remove $addr", Modifier.size(20.dp)) }
+                }
+            }
+        }
     }
 }
 

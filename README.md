@@ -82,7 +82,7 @@ Lists show instantly, then refresh quietly. The newest 10 messages per account a
 <td valign="top">
 
 ### 🌗 Mail that follows your theme
-Emails are darkened in dark mode, with *Original colours* to see one as sent. Remote images are blocked until you tap **Show images**, which then offers **Always from sender**. A master switch loads everything, with a tracking warning.
+Emails are darkened in dark mode, with *Original colours* to see one as sent. Remote images are blocked until you tap **Show images**, which then offers **Always from sender** (review or remove those under *Settings → Images → Allowed senders*). A master switch loads everything, with a tracking warning.
 
 </td>
 <td valign="top">

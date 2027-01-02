@@ -21,6 +21,7 @@ import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
+import androidx.compose.ui.test.performTextInput
 import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.unit.dp
 import app.onebox.data.Account
@@ -179,6 +180,27 @@ class ScreensTest {
         rule.onNodeWithText("Corners").performScrollTo()
         save("settings-appearance")
     }
+
+    private fun trust(n: Int) {
+        Mail.prefs.trustedSenders.value.forEach { Mail.prefs.setTrusted(it, false) }
+        (1..n).forEach { Mail.prefs.setTrusted("news$it@example.com", true) }
+    }
+
+    @Test fun allowedSendersTakeOneRowInSettings() {
+        trust(30)
+        draw("settings-images") { SettingsScreen({}, {}) }
+        rule.onNodeWithText("news7@example.com").assertDoesNotExist()
+        rule.onNodeWithText("Allowed senders").performScrollTo()
+        save("settings-images")
+        rule.onNodeWithText("Allowed senders").performClick()
+        rule.onNodeWithText("Find a sender").performTextInput("news7")
+        rule.onNodeWithContentDescription("Remove news7@example.com").performClick()
+        rule.onNodeWithText("No sender matches.").assertIsDisplayed()
+        assertEquals(29, Mail.prefs.trustedSenders.value.size)
+        trust(0)
+    }
+
+    @Test fun allowedSenders() { trust(30); draw("allowed-senders", "light") { AllowedSenders() }; trust(0) }
 
     @Test fun plainTextIsReadableInEveryMode() {
         val seen = mutableListOf<Pair<Int, Int>>()
