@@ -54,7 +54,7 @@ A connection to each mail server stays open (IMAP `IDLE`), so the server tells O
 <td valign="top">
 
 ### 🔔 Gmail-style notifications
-High-priority alerts with sound, vibration and a pop-up, also while the app is open. Sender picture, subject and preview, with **Mark as read**, **Archive** and an inline **Reply** that sends straight from the notification (as background work, so it still goes out if you leave it a moment). Several mails bundle into one summary. The lock screen only shows "New email".
+High-priority alerts with sound, vibration and a pop-up, also while the app is open. Sender picture, subject and preview, with **Mark as read**, **Archive** and an inline **Reply** that sends straight from the notification (as background work, so it still goes out if you leave it a moment). On a bad connection, or none, the buttons wait for the network and try again. Several mails bundle into one summary. The lock screen only shows "New email".
 
 </td>
 <td valign="top">

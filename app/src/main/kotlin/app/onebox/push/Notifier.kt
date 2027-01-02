@@ -17,7 +17,6 @@ import app.onebox.data.MailItem
 import app.onebox.data.Reply
 import app.onebox.data.TextUtil
 import app.onebox.mail.Mail
-import kotlinx.coroutines.launch
 
 /** New-mail notifications: one per message (tag = message key), grouped, with Archive and Mark read. */
 object Notifier {
@@ -244,34 +243,46 @@ class NotificationActions : BroadcastReceiver() {
         if (intent.action == REPLY) {
             val text = androidx.core.app.RemoteInput.getResultsFromIntent(intent)?.getCharSequence(Notifier.KEY_REPLY)?.toString()?.trim()
             if (text.isNullOrEmpty()) { Notifier.cancel(key); return }
-            // Sending can take a while (look the message up, SMTP, save to Sent), longer than a broadcast may run: hand it to WorkManager.
-            val req = androidx.work.OneTimeWorkRequestBuilder<ReplyWorker>()
-                .setInputData(androidx.work.workDataOf("key" to key, "text" to text))
-                .setConstraints(androidx.work.Constraints.Builder().setRequiredNetworkType(androidx.work.NetworkType.CONNECTED).build())
-                .setExpedited(androidx.work.OutOfQuotaPolicy.RUN_AS_NON_EXPEDITED_WORK_REQUEST)
-                .build()
-            androidx.work.WorkManager.getInstance(context).enqueue(req)
+            enqueue<ReplyWorker>(context, "key" to key, "text" to text)
             return
         }
         Notifier.cancel(key)
-        val pending = goAsync()
-        Mail.scope.launch {
-            try {
-                val item = Mail.byKey(key) ?: return@launch
-                when (intent.action) {
-                    ARCHIVE -> Mail.archive(item)
-                    READ -> Mail.setSeen(item, true)
-                }
-            } finally {
-                pending.finish()
-            }
-        }
+        enqueue<ActionWorker>(context, "key" to key, "action" to intent.action)
+    }
+
+    /**
+     * Mail work must never run inside the broadcast, not even with goAsync(): Android shows "isn't responding" if a
+     * broadcast takes more than about 10 seconds, and on a bad connection signing in alone can take longer. WorkManager
+     * has no such limit, and waits for a connection when there is none.
+     */
+    private inline fun <reified W : androidx.work.ListenableWorker> enqueue(context: Context, vararg data: Pair<String, Any?>) {
+        val req = androidx.work.OneTimeWorkRequestBuilder<W>()
+            .setInputData(androidx.work.workDataOf(*data))
+            .setConstraints(androidx.work.Constraints.Builder().setRequiredNetworkType(androidx.work.NetworkType.CONNECTED).build())
+            .setExpedited(androidx.work.OutOfQuotaPolicy.RUN_AS_NON_EXPEDITED_WORK_REQUEST)
+            .build()
+        androidx.work.WorkManager.getInstance(context).enqueue(req)
     }
 
     companion object {
         const val ARCHIVE = "app.onebox.ARCHIVE"
         const val READ = "app.onebox.READ"
         const val REPLY = "app.onebox.REPLY"
+    }
+}
+
+/** Archives a message or marks it read, from a notification's buttons. Tries again a few times if the connection fails. */
+class ActionWorker(ctx: Context, params: androidx.work.WorkerParameters) : androidx.work.CoroutineWorker(ctx, params) {
+    override suspend fun doWork(): Result {
+        Mail.init(applicationContext)
+        val key = inputData.getString("key") ?: return Result.failure()
+        val item = Mail.byKey(key)
+        val ok = item != null && when (inputData.getString("action")) {
+            NotificationActions.ARCHIVE -> Mail.archive(item)
+            NotificationActions.READ -> Mail.setSeen(item, true)
+            else -> return Result.failure()
+        }
+        return if (ok) Result.success() else if (runAttemptCount < 4) Result.retry() else Result.failure()
     }
 }
 
