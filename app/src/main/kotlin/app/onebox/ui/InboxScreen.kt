@@ -15,6 +15,7 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Star
 import androidx.compose.material.icons.outlined.Archive
+import androidx.compose.material.icons.outlined.ContentCopy
 import androidx.compose.material.icons.outlined.Delete
 import androidx.compose.material.icons.outlined.MarkEmailRead
 import androidx.compose.material.icons.outlined.MarkEmailUnread
@@ -22,6 +23,7 @@ import androidx.compose.material.icons.outlined.Edit
 import androidx.compose.material.icons.outlined.FilterList
 import androidx.compose.material.icons.outlined.Menu
 import androidx.compose.material.icons.outlined.PersonAdd
+import androidx.compose.material.icons.outlined.Search
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
@@ -43,13 +45,12 @@ import app.onebox.data.MailItem
 import app.onebox.data.PushStatus
 import app.onebox.data.TextUtil
 import app.onebox.mail.Mail
-import kotlinx.coroutines.launch
 
 /** The main screen: the unified inbox (every account's INBOX, newest first), or a folder picked in the drawer. */
 @Composable
 fun InboxScreen(
     folder: FolderRef?,
-    onMenu: () -> Unit, onOpen: (MailItem) -> Unit, onCompose: () -> Unit, onAddAccount: () -> Unit,
+    onMenu: () -> Unit, onOpen: (MailItem) -> Unit, onCompose: () -> Unit, onAddAccount: () -> Unit, onSearch: () -> Unit = {},
 ) {
     val accounts by Mail.accounts.collectAsStateWithLifecycle()
     val inbox by Mail.inbox.collectAsStateWithLifecycle()
@@ -57,20 +58,26 @@ fun InboxScreen(
     val refreshing by Mail.refreshing.collectAsStateWithLifecycle()
     val loading by Mail.loadingFolder.collectAsStateWithLifecycle()
     val status by Mail.status.collectAsStateWithLifecycle()
-    val scope = rememberCoroutineScope()
     val byId = accounts.associateBy { it.id }
     val all = if (folder == null) inbox else lists[folder.key].orEmpty()
     // The unread filter (the button at the bottom left), like iOS Mail's. Mail you open while filtering stays in the list
-    // until you turn the filter off or switch folders, so it doesn't vanish from under your finger.
+    // until you turn the filter off or switch folders, so you can go back to it; mail read any other way (a swipe, a
+    // notification, another device) leaves at once.
     var unreadOnly by androidx.compose.runtime.saveable.rememberSaveable { mutableStateOf(false) }
     val keep = remember(unreadOnly, folder?.key) { HashSet<String>() }
-    val items = if (!unreadOnly) all else {
-        all.forEach { if (!it.seen) keep.add(it.key) }
-        all.filter { it.key in keep }
+    val items = if (!unreadOnly) all else all.filter { !it.seen || it.key in keep }
+    fun open(m: MailItem) { if (unreadOnly) keep.add(m.key); onOpen(m) }
+    /** Swiped to read or unread. Where that takes it out of the list, it can be undone. */
+    fun toggleRead(m: MailItem) {
+        keep.remove(m.key)
+        Mail.setSeen(m, !m.seen)
+        if (unreadOnly && !m.seen) Mail.undo.value = Mail.UndoOffer("Marked as read") { Mail.setSeen(m, false) }
     }
     val unreadCount = all.count { !it.seen }
     val busy = if (folder == null) refreshing else loading == folder.key
     val multi = accounts.size > 1
+    val folders by Mail.folders.collectAsStateWithLifecycle()
+    val kind = folder?.let { it.unifiedKind ?: folders[it.accountId]?.firstOrNull { f -> f.fullName == it.fullName }?.kind }
     val swipeLeft by Mail.prefs.swipeLeft.collectAsStateWithLifecycle()
     val swipeRight by Mail.prefs.swipeRight.collectAsStateWithLifecycle()
     val densityId by Mail.prefs.density.collectAsStateWithLifecycle()
@@ -83,9 +90,11 @@ fun InboxScreen(
     Column(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background)) {
         PullPage(onRefresh = { Mail.pull(folder) }, modifier = Modifier.weight(1f)) { pulled ->
             Column(Modifier.fillMaxSize()) {
-                PageHeader(folder?.label ?: "Inbox", leading = { SquareButton(Icons.Outlined.Menu, "Folders", onClick = onMenu) })
+                PageHeader(folder?.label ?: "Inbox", leading = { SquareButton(Icons.Outlined.Menu, "Folders", onClick = onMenu) }) {
+                    if (accounts.isNotEmpty()) SquareButton(Icons.Outlined.Search, "Search", onClick = onSearch)
+                }
                 // Whose folder this is.
-                if (folder != null && multi && !folder.isUnifiedSpam) byId[folder.accountId]?.let { a ->
+                if (folder != null && multi && !folder.isUnified) byId[folder.accountId]?.let { a ->
                     AccountTag(a, Modifier.padding(start = Gutter, end = Gutter, bottom = 8.dp))
                 }
                 // Say so when an account isn't receiving push right now.
@@ -113,6 +122,8 @@ fun InboxScreen(
                                 when {
                                     busy -> "Loading…"
                                     unreadOnly -> "No unread mail."
+                                    kind == app.onebox.data.FolderKind.Spam -> "No spam. Hurray!"
+                                    kind == app.onebox.data.FolderKind.Archive -> "Nothing archived yet."
                                     folder == null -> "Your inbox is empty."
                                     else -> "Nothing in this folder."
                                 },
@@ -122,22 +133,22 @@ fun InboxScreen(
                         grouped -> {
                             // A heading per day, then that day's mail as flat rows with hairlines between.
                             val inInbox = folder == null || folder.fullName.equals("INBOX", true)
-                            val showAccount = multi && (folder == null || folder.isUnifiedSpam)
+                            val showAccount = multi && (folder == null || folder.isUnified)
                             val sections = items.groupBy { TextUtil.dayLabel(it.date) }
                             sections.entries.forEachIndexed { si, (label, list) ->
                                 item(key = "day:$label") { DayHeading(label, first = si == 0) }
                                 list.forEachIndexed { i, m ->
                                     item(key = m.key) {
-                                        SwipeActions(m, inInbox, swipeLeft, swipeRight, androidx.compose.ui.graphics.RectangleShape) {
-                                            ListRow(m, byId[m.accountId], showAccount, density, divider = i > 0) { onOpen(m) }
+                                        SwipeActions(m, inInbox, swipeLeft, swipeRight, androidx.compose.ui.graphics.RectangleShape, ::toggleRead) {
+                                            ListRow(m, byId[m.accountId], showAccount, density, divider = i > 0) { open(m) }
                                         }
                                     }
                                 }
                             }
                         }
                         else -> items(items, key = { it.key }) { m ->
-                            SwipeActions(m, inInbox = folder == null || folder.fullName.equals("INBOX", true), left = swipeLeft, right = swipeRight, shape = MaterialTheme.shapes.medium) {
-                                MailRow(m, byId[m.accountId], showAccount = multi && (folder == null || folder.isUnifiedSpam), d = density) { onOpen(m) }
+                            SwipeActions(m, inInbox = folder == null || folder.fullName.equals("INBOX", true), left = swipeLeft, right = swipeRight, shape = MaterialTheme.shapes.medium, onToggleRead = ::toggleRead) {
+                                MailRow(m, byId[m.accountId], showAccount = multi && (folder == null || folder.isUnified), d = density) { open(m) }
                             }
                         }
                     }
@@ -183,9 +194,8 @@ private fun UnreadFilterButton(active: Boolean, count: Int, onClick: () -> Unit)
 @Composable
 private fun SwipeActions(
     m: MailItem, inInbox: Boolean, left: String, right: String,
-    shape: androidx.compose.ui.graphics.Shape, content: @Composable () -> Unit,
+    shape: androidx.compose.ui.graphics.Shape, onToggleRead: (MailItem) -> Unit, content: @Composable () -> Unit,
 ) {
-    val scope = rememberCoroutineScope()
     val view = androidx.compose.ui.platform.LocalView.current
     fun effective(a: String) = if (a == "archive" && !inInbox) "none" else a
     val l = effective(left); val r = effective(right)
@@ -257,10 +267,11 @@ private fun SwipeActions(
                         when (act) {
                             "archive", "delete" -> {
                                 androidx.compose.animation.core.animate(drag, sign * width, animationSpec = androidx.compose.animation.core.tween(160)) { v, _ -> drag = v }
-                                scope.launch { if (act == "archive") Mail.archive(item) else Mail.delete(item); drag = 0f } // back in place if the server refused and the row stays
+                                if (act == "archive") Mail.archive(item) else Mail.delete(item)
+                                drag = 0f
                             }
                             else -> {
-                                if (act == "read") scope.launch { Mail.setSeen(item, !item.seen) }
+                                if (act == "read") onToggleRead(item)
                                 androidx.compose.animation.core.animate(drag, 0f, animationSpec = androidx.compose.animation.core.spring(dampingRatio = 0.7f)) { v, _ -> drag = v }
                             }
                         }
@@ -291,6 +302,20 @@ fun AccountTag(a: Account, modifier: Modifier = Modifier) {
         Box(Modifier.size(6.dp).clip(CircleShape).background(Color(a.color)))
         Text(a.tag, Modifier.padding(start = 6.dp).widthIn(max = 96.dp), style = MaterialTheme.typography.labelSmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
     }
+}
+
+/** The login code in [m] while it can still be of use: for a day. */
+@Composable
+private fun freshCode(m: MailItem): String? {
+    if (System.currentTimeMillis() - m.date > 24 * 3600_000L) return null
+    return produceState(Mail.knownCode(m), m.key, m.snippet) { value = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) { Mail.codeIn(m) } }.value
+}
+
+/** Copies a login code without opening anything. */
+@Composable
+internal fun CopyCode(code: String, modifier: Modifier = Modifier) {
+    val ctx = androidx.compose.ui.platform.LocalContext.current
+    LineButton("Copy code: $code", modifier, icon = Icons.Outlined.ContentCopy) { app.onebox.push.NotificationActions.copyCode(ctx, code) }
 }
 
 /** A day's heading above its mail. */
@@ -360,7 +385,9 @@ fun ListRow(m: MailItem, account: Account?, showAccount: Boolean, d: RowDensity,
                     fontWeight = if (unread) FontWeight.Medium else FontWeight.Normal,
                     style = if (d == RowDensity.Compact) MaterialTheme.typography.bodySmall else MaterialTheme.typography.bodyMedium,
                 )
-                if (d.snippetLines > 0 && !m.snippet.isNullOrBlank()) Small(m.snippet, maxLines = d.snippetLines)
+                val code = freshCode(m)
+            if (code != null) CopyCode(code, Modifier.padding(top = 6.dp))
+            else if (d.snippetLines > 0 && !m.snippet.isNullOrBlank()) Small(m.snippet, maxLines = d.snippetLines)
             }
         }
     }
@@ -432,7 +459,9 @@ fun MailRow(m: MailItem, account: Account?, showAccount: Boolean, d: RowDensity 
                 if (m.flagged) Starred()
                 if (unread) UnreadDot(7.dp, Modifier.padding(start = 8.dp))
             }
-            if (d.snippetLines > 0 && !m.snippet.isNullOrBlank()) Small(m.snippet, maxLines = d.snippetLines)
+            val code = freshCode(m)
+            if (code != null) CopyCode(code, Modifier.padding(top = 6.dp))
+            else if (d.snippetLines > 0 && !m.snippet.isNullOrBlank()) Small(m.snippet, maxLines = d.snippetLines)
         }
     }
 }

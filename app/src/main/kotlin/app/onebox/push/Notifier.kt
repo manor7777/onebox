@@ -17,7 +17,6 @@ import app.onebox.data.MailItem
 import app.onebox.data.Reply
 import app.onebox.data.TextUtil
 import app.onebox.mail.Mail
-import kotlinx.coroutines.launch
 
 /** New-mail notifications: one per message (tag = message key), grouped, with Archive and Mark read. */
 object Notifier {
@@ -65,10 +64,11 @@ object Notifier {
      */
     fun newMail(a: Account, items: List<MailItem>) {
         val ctx = Mail.app
-        if (items.isEmpty() || !allowed(ctx)) return
+        val loud = items.filter { it.fromAddr.trim().lowercase() !in Mail.prefs.quietSenders.value }
+        if (loud.isEmpty() || !allowed(ctx)) return
         val nm = manager(ctx)
         val acct = if (a.nickname.isBlank()) a.email else "${a.nickname} · ${a.email}"
-        for (m in items.sortedBy { it.date }) {
+        for (m in loud.sortedBy { it.date }) {
             val open = PendingIntent.getActivity(
                 ctx, m.key.hashCode(),
                 Intent(ctx, MainActivity::class.java).setData(forKey(m.key)).putExtra(EXTRA_KEY, m.key).putExtra(EXTRA_TOKEN, Mail.prefs.launchToken)
@@ -87,6 +87,7 @@ object Notifier {
                 .setSemanticAction(NotificationCompat.Action.SEMANTIC_ACTION_REPLY)
                 .setShowsUserInterface(false)
                 .build()
+            val code = Mail.codeIn(m)
             val public = NotificationCompat.Builder(ctx, CH_MAIL)
                 .setSmallIcon(R.drawable.ic_notify).setColor(a.color.toInt())
                 .setContentTitle("New email").setSubText(acct).build()
@@ -109,11 +110,13 @@ object Notifier {
                 .setAutoCancel(true)
                 .setOnlyAlertOnce(true)
                 .setContentIntent(open)
+                .apply { if (code != null) addAction(copyAction(ctx, m.key, code)) }
                 .addAction(NotificationCompat.Action.Builder(0, "Mark as read", action(ctx, NotificationActions.READ, m.key))
                     .setSemanticAction(NotificationCompat.Action.SEMANTIC_ACTION_MARK_AS_READ).setShowsUserInterface(false).build())
                 .addAction(NotificationCompat.Action.Builder(0, "Archive", action(ctx, NotificationActions.ARCHIVE, m.key))
                     .setSemanticAction(NotificationCompat.Action.SEMANTIC_ACTION_ARCHIVE).setShowsUserInterface(false).build())
-                .addAction(reply)
+                // Android shows three buttons at most, and nobody answers a login code.
+                .apply { if (code == null) addAction(reply) }
                 .build()
             nm.notify(m.key, MAIL_ID, n)
         }
@@ -204,6 +207,16 @@ object Notifier {
         PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
     )
 
+    /** "Copy 482913" for a login code. On the lock screen it asks to unlock first. */
+    private fun copyAction(ctx: Context, key: String, code: String) = NotificationCompat.Action.Builder(
+        0, "Copy $code",
+        PendingIntent.getBroadcast(
+            ctx, (NotificationActions.COPY + key).hashCode(),
+            Intent(ctx, NotificationActions::class.java).setAction(NotificationActions.COPY).setData(forKey(key)).putExtra(EXTRA_KEY, key).putExtra(NotificationActions.EXTRA_CODE, code),
+            PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
+        ),
+    ).setShowsUserInterface(false).setAuthenticationRequired(true).build()
+
     fun cancel(key: String) {
         if (!Mail.isReady()) return
         val nm = manager(Mail.app)
@@ -247,24 +260,22 @@ class NotificationActions : BroadcastReceiver() {
             // Sending can take a while (look the message up, SMTP, save to Sent), longer than a broadcast may run: hand it to WorkManager.
             val req = androidx.work.OneTimeWorkRequestBuilder<ReplyWorker>()
                 .setInputData(androidx.work.workDataOf("key" to key, "text" to text))
-                .setConstraints(androidx.work.Constraints.Builder().setRequiredNetworkType(androidx.work.NetworkType.CONNECTED).build())
+                .setConstraints(online)
                 .setExpedited(androidx.work.OutOfQuotaPolicy.RUN_AS_NON_EXPEDITED_WORK_REQUEST)
                 .build()
             androidx.work.WorkManager.getInstance(context).enqueue(req)
             return
         }
+        if (intent.action == COPY) {
+            copyCode(context, intent.getStringExtra(EXTRA_CODE) ?: return)
+            return
+        }
         Notifier.cancel(key)
-        val pending = goAsync()
-        Mail.scope.launch {
-            try {
-                val item = Mail.byKey(key) ?: return@launch
-                when (intent.action) {
-                    ARCHIVE -> Mail.archive(item)
-                    READ -> Mail.setSeen(item, true)
-                }
-            } finally {
-                pending.finish()
-            }
+        // Only queued here. Mail work must never run inside the broadcast, not even with goAsync(): Android shows "isn't responding" if
+        // a broadcast takes more than about 10 seconds, and on a bad connection signing in alone can take longer.
+        when (intent.action) {
+            ARCHIVE -> Mail.fromNotification(key, app.onebox.data.MailOp.Archive)
+            READ -> Mail.fromNotification(key, app.onebox.data.MailOp.Read)
         }
     }
 
@@ -272,6 +283,42 @@ class NotificationActions : BroadcastReceiver() {
         const val ARCHIVE = "app.onebox.ARCHIVE"
         const val READ = "app.onebox.READ"
         const val REPLY = "app.onebox.REPLY"
+        const val COPY = "app.onebox.COPY"
+        const val EXTRA_CODE = "code"
+
+        fun copyCode(context: Context, code: String) {
+            val clip = android.content.ClipData.newPlainText("Login code", code)
+            // Android then hides it in its clipboard preview.
+            clip.description.extras = android.os.PersistableBundle().apply { putBoolean("android.content.extra.IS_SENSITIVE", true) }
+            context.getSystemService(android.content.ClipboardManager::class.java).setPrimaryClip(clip)
+            // Android 13 and later say so themselves.
+            if (android.os.Build.VERSION.SDK_INT < 33) android.widget.Toast.makeText(context, "Code copied", android.widget.Toast.LENGTH_SHORT).show()
+        }
+    }
+}
+
+private val online = androidx.work.Constraints.Builder().setRequiredNetworkType(androidx.work.NetworkType.CONNECTED).build()
+
+/**
+ * Tells the servers about queued actions (archive, read, star...) once there is a connection, also if the app was closed
+ * meanwhile, and keeps trying while a server can't be reached.
+ */
+class ActionWorker(ctx: Context, params: androidx.work.WorkerParameters) : androidx.work.CoroutineWorker(ctx, params) {
+    override suspend fun doWork(): Result {
+        Mail.init(applicationContext)
+        return if (Mail.carryOut()) Result.success() else Result.retry()
+    }
+
+    companion object {
+        /** One worker for the whole queue; asking again starts its waiting over. */
+        fun schedule(ctx: Context, delayMs: Long) {
+            val req = androidx.work.OneTimeWorkRequestBuilder<ActionWorker>().setConstraints(online).apply {
+                // Android doesn't allow both.
+                if (delayMs > 0) setInitialDelay(delayMs, java.util.concurrent.TimeUnit.MILLISECONDS)
+                else setExpedited(androidx.work.OutOfQuotaPolicy.RUN_AS_NON_EXPEDITED_WORK_REQUEST)
+            }.build()
+            runCatching { androidx.work.WorkManager.getInstance(ctx).enqueueUniqueWork("actions", androidx.work.ExistingWorkPolicy.REPLACE, req) }
+        }
     }
 }
 

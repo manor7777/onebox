@@ -61,6 +61,22 @@ object TextUtil {
         return cssRule.findAll(head).take(2).count() >= 2 || markupTag.findAll(head).take(3).count() >= 3
     }
 
+    private val noHtml = Regex(
+        "(e-?mail|mail|messages?)\\s+(client|program|reader|app|application|software|viewer)\\b[^.!?]{0,80}?(not|n['’]t|unable|cannot)\\b[^.!?]{0,40}?\\b(support|display|show|render|view|read|accept|handle)\\w*\\b[^.!?]{0,40}?\\b(html|rich text|formatt(ed|ing)|this (format|message|e-?mail))" +
+            "|\\b(can(no|['’])t|unable to|not able to|trouble|problems?|difficulty)\\s+(see|seeing|view|viewing|read|reading|display|displaying)\\b[^.!?]{0,40}\\bhtml\\b" +
+            "|\\b(requires?|need|enable|use|using)\\b[^.!?]{0,40}\\bhtml\\b[^.!?]{0,30}\\b(client|reader|viewer|capable|enabled|compatible|mail|e-?mail|message)", RegexOption.IGNORE_CASE)
+    private val elsewhere = Regex("\\b(view|open|read|see)\\b[^.!?]{0,40}\\b(browser|online|web ?page|html version)\\b", RegexOption.IGNORE_CASE)
+    private val url = Regex("https?://\\S+")
+
+    /**
+     * True if a "plain text" part only stands in for the real, HTML one: "your email client doesn't support HTML", or a few
+     * words and a link to read the mail in the browser.
+     */
+    fun isStandIn(text: String): Boolean {
+        val head = text.take(1500).replace(Regex("\\s+"), " ")
+        return noHtml.containsMatchIn(head) || (elsewhere.containsMatchIn(head) && text.replace(url, "").trim().length < 250)
+    }
+
     /** One line for the list: no quoted replies, no "On ... wrote:" line, whitespace collapsed, at most [max] chars. */
     fun snippet(text: String, max: Int = 180): String {
         // Plain-text parts sometimes carry HTML entities too ("&shy;" filler after the preheader).

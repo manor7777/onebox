@@ -45,11 +45,15 @@ sealed interface Launch {
 data class Draft(
     val accountId: String? = null, val to: String = "", val cc: String = "", val subject: String = "",
     val body: String = "", val inReplyTo: String? = null, val references: String? = null,
+    /** Names the saved copy, which takes over from the fields above once there is one. */
+    val id: String = java.util.UUID.randomUUID().toString(),
 )
 
 sealed interface Screen {
     data class Message(val key: String) : Screen
     data class Compose(val draft: Draft) : Screen
+    data object Drafts : Screen
+    class Search(val state: SearchState) : Screen
     data object AddAccount : Screen
     data object Settings : Screen
 }
@@ -126,6 +130,7 @@ fun AppRoot(launch: Launch?, onLaunched: () -> Unit) {
                     onSelect = { ref -> nav.folder = ref; scope.launch { drawer.close() } },
                     onAddAccount = { scope.launch { drawer.close() }; nav.push(Screen.AddAccount) },
                     onSettings = { scope.launch { drawer.close() }; nav.push(Screen.Settings) },
+                    onDrafts = { scope.launch { drawer.close() }; nav.push(Screen.Drafts) },
                 )
             },
         ) {
@@ -135,6 +140,7 @@ fun AppRoot(launch: Launch?, onLaunched: () -> Unit) {
                 onOpen = { nav.push(Screen.Message(it.key)) },
                 onCompose = { nav.push(Screen.Compose(Draft())) },
                 onAddAccount = { nav.push(Screen.AddAccount) },
+                onSearch = { nav.push(Screen.Search(SearchState(nav.folder).apply { type("") })) },
             )
         }
         AnimatedContent(
@@ -154,10 +160,13 @@ fun AppRoot(launch: Launch?, onLaunched: () -> Unit) {
                     onForward = { item, body -> reply(item, body, all = false, forward = true) },
                 )
                 is Screen.Compose -> ComposeScreen(s.draft, onClose = { nav.pop() })
+                Screen.Drafts -> DraftsScreen(onBack = { nav.pop() }, onOpen = { nav.push(Screen.Compose(Draft(accountId = it.accountId, id = it.id))) })
+                is Screen.Search -> SearchScreen(s.state, onBack = { nav.pop() }, onOpen = { nav.push(Screen.Message(it.key)) })
                 Screen.AddAccount -> AddAccountScreen(onDone = { nav.pop() })
                 Screen.Settings -> SettingsScreen(onBack = { nav.pop() }, onAddAccount = { nav.push(Screen.AddAccount) })
             }
         }
+        UndoBar(Modifier.align(androidx.compose.ui.Alignment.BottomCenter))
     }
     }
 }

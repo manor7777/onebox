@@ -56,7 +56,7 @@ private data class AccountsFile(val accounts: List<Account> = emptyList(), val s
 data class CacheFile(
     val inbox: Map<String, List<MailItem>> = emptyMap(),
     val folders: Map<String, List<FolderInfo>> = emptyMap(),
-    /** The lists of non-inbox folders and Spam & junk, keyed like Mail.folderLists, so they show at once too. */
+    /** The lists of non-inbox folders and the unified ones, keyed like Mail.folderLists, so they show at once too. */
     val lists: Map<String, List<MailItem>> = emptyMap(),
     val baselines: Map<String, Baseline> = emptyMap(),
 )
@@ -154,6 +154,31 @@ class Prefs(ctx: Context) {
         val now = expanded.value.let { if (accountId in it) it - accountId else it + accountId }
         expanded.value = now
         sp.edit().putStringSet("expanded_accounts", now).apply()
+    }
+
+    /** Senders whose mail arrives without a notification. */
+    val quietSenders = MutableStateFlow(sp.getStringSet("quiet_senders", emptySet())!!.toSet())
+    fun setQuiet(addr: String, on: Boolean) {
+        val a = addr.trim().lowercase(); if (a.isEmpty()) return
+        val now = quietSenders.value.let { if (on) it + a else it - a }
+        quietSenders.value = now
+        sp.edit().putStringSet("quiet_senders", now).apply()
+    }
+
+    /** Senders the mail servers said have written before, so they are only asked once. */
+    private val known = java.util.Collections.synchronizedSet(LinkedHashSet(sp.getString("known_senders", null).orEmpty().lines()))
+    fun isKnown(addr: String) = addr.trim().lowercase() in known
+    fun setKnown(addr: String) {
+        if (!known.add(addr.trim().lowercase())) return
+        sp.edit().putString("known_senders", synchronized(known) { known.toList().takeLast(1000).joinToString("\n") }).apply()
+    }
+
+    /** Addresses you wrote to, newest first: suggested first when you start typing one. */
+    val recipients = MutableStateFlow(sp.getString("recipients", null).orEmpty().lines().filter { it.isNotBlank() })
+    fun rememberRecipients(addresses: List<String>) {
+        val now = (addresses.map { it.trim().lowercase() }.filter { TextUtil.looksLikeEmail(it) } + recipients.value).distinct().take(200)
+        recipients.value = now
+        sp.edit().putString("recipients", now.joinToString("\n")).apply()
     }
 
     /** Secret carried by our own notification intents, so another app can't make the exported activity open a message. */

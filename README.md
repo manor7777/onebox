@@ -40,7 +40,7 @@ A deliberately small Android mail app: add your accounts, and everything lands i
 <td width="50%" valign="top">
 
 ### 📥 Unified inbox
-Every account's INBOX merged, newest first, grouped under *Today*, *Yesterday* and weekdays like Apple Mail. With more than one account, each message carries a coloured dot and the account's name (the nickname you chose, e.g. *Work*). Each account's own inbox is one tap away in the menu. The **unread filter** at the bottom left (like iOS Mail's) shows only unread mail in any list and reads *Unread · 4* while on; mail you open stays put until you turn it off.
+Every account's INBOX merged, newest first, grouped under *Today*, *Yesterday* and weekdays like Apple Mail. With more than one account, each message carries a coloured dot and the account's name (the nickname you chose, e.g. *Work*). Each account's own inbox is one tap away in the menu. The **unread filter** at the bottom left (like iOS Mail's) shows only unread mail in any list and reads *Unread · 4* while on; mail you open stays put until you turn it off, and mail you swipe to read leaves at once (with Undo).
 
 </td>
 <td width="50%" valign="top">
@@ -54,13 +54,13 @@ A connection to each mail server stays open (IMAP `IDLE`), so the server tells O
 <td valign="top">
 
 ### 🔔 Gmail-style notifications
-High-priority alerts with sound, vibration and a pop-up, also while the app is open. Sender picture, subject and preview, with **Mark as read**, **Archive** and an inline **Reply** that sends straight from the notification (as background work, so it still goes out if you leave it a moment). Several mails bundle into one summary. The lock screen only shows "New email".
+High-priority alerts with sound, vibration and a pop-up, also while the app is open. Sender picture, subject and preview, with **Mark as read**, **Archive** and an inline **Reply** that sends straight from the notification (as background work, so it still goes out if you leave it a moment). A login code gets a **Copy** button instead of Reply (and one in the message list for a day, and in the message). Several mails bundle into one summary. The lock screen only shows "New email".
 
 </td>
 <td valign="top">
 
 ### 🍔 Menu with folders
-A flat side menu: the unified **Inbox**, a unified **Spam &amp; junk** (every account's Spam or Junk folder, with *Not spam*), then one line per account. Tap an account to open its Inbox, Sent, Drafts, Starred, All mail / Archive, Trash and your own labels. The menu remembers what you opened.
+A flat side menu: the unified **Inbox**, a unified **Archive** (see *Gmail* below for how that works there), a unified **Spam** (every account's Spam or Junk folder, with *Not spam*), then one line per account. Tap an account to open its Inbox, Sent, Drafts, Starred, All mail / Archive, Trash and your own labels. The menu remembers what you opened. **Drafts** joins the top of the menu whenever there is unsent mail.
 
 </td>
 </tr>
@@ -68,7 +68,7 @@ A flat side menu: the unified **Inbox**, a unified **Spam &amp; junk** (every ac
 <td valign="top">
 
 ### 👆 Swipes that mean it
-Choose what each direction does: mark read/unread, archive, delete or nothing. A swipe only acts past 40% of the row, with a haptic tick and a growing icon. Quick flicks do nothing, and letting go early springs back.
+Choose what each direction does: mark read/unread, archive, delete or nothing. A swipe only acts past 40% of the row, with a haptic tick and a growing icon. Quick flicks do nothing, and letting go early springs back. Archiving and deleting can be **undone** for five seconds, and **Move to inbox** on a message brings it back later.
 
 </td>
 <td valign="top">
@@ -81,8 +81,44 @@ Lists show instantly, then refresh quietly. The newest 10 messages per account a
 <tr>
 <td valign="top">
 
+### 🔎 Search
+In the unified inbox and in every folder. Matches on the phone show as you type; **Search** also asks the mail servers, so old mail is found without being stored. *Archive* looks through archived mail, *All mail* through archived and sent mail too.
+
+</td>
+<td valign="top">
+
+### 📶 Made for bad connections
+Archive, delete, star and read or unread show at once and are saved on the phone until the server has been told, even if you close the app, also from a notification. What you write is saved as you go: close it, lose the connection or turn the phone, and it is in **Drafts** (on this phone only).
+
+</td>
+</tr>
+<tr>
+<td valign="top">
+
+### 📭 Unsubscribe
+Newsletters that say how to leave them get an **Unsubscribe** button. After you confirm, Onebox asks the sender's server or sends the unsubscribe email for you; where neither is offered it opens the list's web page. Never shown in spam.
+
+</td>
+<td valign="top">
+
+### 🤫 Less noise
+Tap a sender in a message to make them **quiet** (their mail arrives without a notification) or to **archive everything** they have in your inbox, with Undo. Mail from an address that never wrote before is marked *New sender*, which helps to spot fakes.
+
+</td>
+</tr>
+<tr>
+<td valign="top" colspan="2">
+
+### ✍️ Address suggestions
+Type two letters in *To* or *Cc* to pick from people in your mail, those you wrote to first. Worked out on the phone, without the contacts permission.
+
+</td>
+</tr>
+<tr>
+<td valign="top">
+
 ### 🌗 Mail that follows your theme
-Emails are darkened in dark mode, with *Original colours* to see one as sent. Remote images are blocked until you tap **Show images**, which then offers **Always from sender**. A master switch loads everything, with a tracking warning.
+Mail made for a desktop is fitted to the phone at a readable size. Emails are darkened in dark mode, with *Original colours* to see one as sent. Remote images are blocked until you tap **Show images**, which then offers **Always from sender** (review or remove those under *Settings → Images → Allowed senders*). A master switch loads everything, with a tracking warning. Invisible tracking images are taken out and counted (*3 trackers blocked*), also when you show the images.
 
 </td>
 <td valign="top">
@@ -100,7 +136,7 @@ Also: attachments (attach files when composing, open or save them from any messa
 
 | Provider | Sign-in | Notes |
 |---|---|---|
-| **Gmail** | App password | Archive moves to *All Mail*, like the Gmail app. Gmail files sent mail itself |
+| **Gmail** | App password | Gmail has no archive folder, so archiving takes mail out of the inbox and gives it the label *Archive* (made the first time). It is in *All Mail* as ever. Mail archived in the Gmail app has no label and is only in *All Mail*. Gmail files sent mail itself |
 | **iCloud Mail** | App password | |
 | **Yahoo** | App password | |
 | **Fastmail** | App password | |

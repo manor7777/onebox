@@ -47,12 +47,12 @@ class EditorState {
         command("createLink", full)
     }
 
-    /** What has been written, as HTML. */
-    suspend fun html(): String = suspendCancellableCoroutine { cont ->
+    /** What has been written, as HTML. Null while the page is still loading. */
+    suspend fun html(): String? = suspendCancellableCoroutine { cont ->
         val w = web
-        if (w == null) { cont.resume(""); return@suspendCancellableCoroutine }
-        w.evaluateJavascript("document.getElementById('e').innerHTML") { r ->
-            cont.resume(runCatching { Json.decodeFromString(String.serializer(), r) }.getOrDefault(""))
+        if (w == null) { cont.resume(null); return@suspendCancellableCoroutine }
+        w.evaluateJavascript("(document.getElementById('e')||{}).innerHTML") { r ->
+            cont.resume(runCatching { Json.decodeFromString(String.serializer(), r) }.getOrNull())
         }
     }
 }

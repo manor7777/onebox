@@ -48,19 +48,20 @@ fun FolderKind.icon(): ImageVector = when (this) {
 }
 
 /**
- * The hamburger menu, a flat panel docked at the side: the unified Inbox and Spam & junk on top, then each account,
+ * The hamburger menu, a flat panel docked at the side: the unified Inbox, Archive and Spam on top, then each account,
  * collapsed to one line until tapped (remembered), opening to its own Inbox and folders.
  */
 @Composable
 fun FolderDrawer(
     accounts: List<Account>, selected: FolderRef?,
-    onSelect: (FolderRef?) -> Unit, onAddAccount: () -> Unit, onSettings: () -> Unit,
+    onSelect: (FolderRef?) -> Unit, onAddAccount: () -> Unit, onSettings: () -> Unit, onDrafts: () -> Unit = {},
 ) {
     val folders by Mail.folders.collectAsStateWithLifecycle()
     val inbox by Mail.inbox.collectAsStateWithLifecycle()
     val status by Mail.status.collectAsStateWithLifecycle()
     val lists by Mail.folderLists.collectAsStateWithLifecycle()
     val expanded by Mail.prefs.expanded.collectAsStateWithLifecycle()
+    val drafts by Mail.drafts.all.collectAsStateWithLifecycle()
     val unread = inbox.count { !it.seen }
     val line = MaterialTheme.colorScheme.outlineVariant
     Column(
@@ -76,10 +77,13 @@ fun FolderDrawer(
             style = MaterialTheme.typography.headlineSmall.copy(letterSpacing = 6.sp),
         )
         DrawerItem(Icons.Outlined.Inbox, "Inbox", selected == null, badge = unread.takeIf { it > 0 }?.toString()) { onSelect(null) }
-        // One Spam & junk for every account, right under the inbox. Kept in sync quietly in the background (no alerts).
+        // Mail you started and didn't send. Only there when there is some.
+        if (drafts.isNotEmpty()) DrawerItem(FolderKind.Drafts.icon(), "Drafts", false, badge = drafts.size.toString(), quietBadge = true, onClick = onDrafts)
+        if (accounts.isNotEmpty()) DrawerItem(FolderKind.Archive.icon(), FolderRef.unifiedArchive.label, selected?.unifiedKind == FolderKind.Archive) { onSelect(FolderRef.unifiedArchive) }
+        // One Spam (also what a server calls Junk) for every account, right under the inbox. Kept in sync quietly in the background (no alerts).
         if (accounts.isNotEmpty()) {
             val spamUnread = (lists[FolderRef.unifiedSpam.key].orEmpty()).count { !it.seen }
-            DrawerItem(FolderKind.Spam.icon(), FolderRef.unifiedSpam.label, selected?.isUnifiedSpam == true, badge = spamUnread.takeIf { it > 0 }?.toString(), quietBadge = true) {
+            DrawerItem(FolderKind.Spam.icon(), FolderRef.unifiedSpam.label, selected?.unifiedKind == FolderKind.Spam, badge = spamUnread.takeIf { it > 0 }?.toString(), quietBadge = true) {
                 onSelect(FolderRef.unifiedSpam)
             }
         }
