@@ -131,6 +131,10 @@ private fun ColumnScope.Message(
     }
     if (new) Small("New sender: no earlier mail from this address.", Modifier.padding(top = 10.dp), color = MaterialTheme.colorScheme.primary)
     if (m.to.isNotBlank()) Small("To: ${m.to}", Modifier.padding(top = 10.dp), maxLines = 2)
+    if (!spam && loaded is Loaded.Ok) {
+        val code by produceState<String?>(null, m.key) { value = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) { Mail.codeIn(m) } }
+        code?.let { CopyCode(it, Modifier.padding(top = 14.dp)) }
+    }
     // Not for spam: answering a spammer's list only tells them the address is read.
     if (!spam) (loaded as? Loaded.Ok)?.let { UnsubscribeRow(m, it.body) }
     Spacer(Modifier.height(16.dp))
@@ -320,16 +324,12 @@ private fun MessageBody(body: Body, fromAddr: String) {
     if (trackers > 0) Small(if (trackers == 1) "1 tracker blocked" else "$trackers trackers blocked", Modifier.padding(bottom = 12.dp))
     val doc = remember(body, dark, images) {
         val css = "<meta name=\"viewport\" content=\"width=device-width\"><style>" +
-            "body{margin:0;padding:14px;font-family:sans-serif;font-size:15px;line-height:1.45;color:#202124;background:#fff;word-wrap:break-word;overflow-wrap:break-word}" +
-            // break-word, not anywhere: "anywhere" lets a table column shrink to one letter (words stacked letter by letter).
-            // A table wider than the phone is zoomed out to fit instead.
-            "td,th{word-break:normal!important;overflow-wrap:normal!important}" +
-            "img{max-width:100%!important;height:auto!important}pre{white-space:pre-wrap}a{color:#1a73e8}</style>"
+            app.onebox.data.MailHtml.CSS + "</style>"
         // A content policy as the very first thing in the page: nothing from the mail can fetch styles, fonts, frames or
         // scripts from the web, and images only once you allowed them. (Blocking images alone leaves those open to trackers.)
         val csp = "<meta http-equiv=\"Content-Security-Policy\" content=\"default-src 'none'; style-src 'unsafe-inline'; font-src data:; img-src data: cid:" +
             (if (images) " https: http:" else "") + "\"><meta name=\"referrer\" content=\"no-referrer\">"
-        csp + css + (html?.let { if (dark) TextUtil.stripColorScheme(it) else it } ?: TextUtil.plainToHtml(body.text.orEmpty()))
+        csp + css + app.onebox.data.MailHtml.fit(html?.let { if (dark) TextUtil.stripColorScheme(it) else it } ?: TextUtil.plainToHtml(body.text.orEmpty()))
     }
     val cardColor = if (dark) Color(0xFF121212) else Color.White
     // Recreated when switching, because the WebView takes its light/dark theme from the context it is made with, and

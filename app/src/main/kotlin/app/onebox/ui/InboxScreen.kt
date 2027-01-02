@@ -15,6 +15,7 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Star
 import androidx.compose.material.icons.outlined.Archive
+import androidx.compose.material.icons.outlined.ContentCopy
 import androidx.compose.material.icons.outlined.Delete
 import androidx.compose.material.icons.outlined.MarkEmailRead
 import androidx.compose.material.icons.outlined.MarkEmailUnread
@@ -302,6 +303,20 @@ fun AccountTag(a: Account, modifier: Modifier = Modifier) {
     }
 }
 
+/** The login code in [m] while it can still be of use: for a day. */
+@Composable
+private fun freshCode(m: MailItem): String? {
+    if (System.currentTimeMillis() - m.date > 24 * 3600_000L) return null
+    return produceState<String?>(null, m.key, m.snippet) { value = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) { Mail.codeIn(m) } }.value
+}
+
+/** Copies a login code without opening anything. */
+@Composable
+internal fun CopyCode(code: String, modifier: Modifier = Modifier) {
+    val ctx = androidx.compose.ui.platform.LocalContext.current
+    LineButton("Copy code: $code", modifier, icon = Icons.Outlined.ContentCopy) { app.onebox.push.NotificationActions.copyCode(ctx, code) }
+}
+
 /** A day's heading above its mail. */
 @Composable
 fun DayHeading(label: String, first: Boolean) = Eyebrow(label, Modifier.padding(start = Gutter, end = Gutter, top = if (first) 8.dp else 26.dp, bottom = 8.dp))
@@ -369,7 +384,9 @@ fun ListRow(m: MailItem, account: Account?, showAccount: Boolean, d: RowDensity,
                     fontWeight = if (unread) FontWeight.Medium else FontWeight.Normal,
                     style = if (d == RowDensity.Compact) MaterialTheme.typography.bodySmall else MaterialTheme.typography.bodyMedium,
                 )
-                if (d.snippetLines > 0 && !m.snippet.isNullOrBlank()) Small(m.snippet, maxLines = d.snippetLines)
+                val code = freshCode(m)
+            if (code != null) CopyCode(code, Modifier.padding(top = 6.dp))
+            else if (d.snippetLines > 0 && !m.snippet.isNullOrBlank()) Small(m.snippet, maxLines = d.snippetLines)
             }
         }
     }
@@ -441,7 +458,9 @@ fun MailRow(m: MailItem, account: Account?, showAccount: Boolean, d: RowDensity 
                 if (m.flagged) Starred()
                 if (unread) UnreadDot(7.dp, Modifier.padding(start = 8.dp))
             }
-            if (d.snippetLines > 0 && !m.snippet.isNullOrBlank()) Small(m.snippet, maxLines = d.snippetLines)
+            val code = freshCode(m)
+            if (code != null) CopyCode(code, Modifier.padding(top = 6.dp))
+            else if (d.snippetLines > 0 && !m.snippet.isNullOrBlank()) Small(m.snippet, maxLines = d.snippetLines)
         }
     }
 }

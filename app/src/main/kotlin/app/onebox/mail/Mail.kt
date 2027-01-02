@@ -1,6 +1,7 @@
 package app.onebox.mail
 
 import android.content.Context
+import app.onebox.data.Codes
 import app.onebox.data.Account
 import app.onebox.data.ActionQueue
 import app.onebox.data.Attachment
@@ -684,6 +685,17 @@ object Mail {
         undo.value = UndoOffer("Archived ${items.size} message${if (items.size == 1) "" else "s"}") {
             if (queue.undo(ps)) shown.forEach(::putBack) else messages.tryEmit("Too late to undo")
         }
+    }
+
+    private val codes = ConcurrentHashMap<String, String>()
+
+    /** The login code in [m], from its stored text if the list's preview is too short to hold it. Null if there is none. Reads files. */
+    fun codeIn(m: MailItem): String? {
+        codes[m.key]?.let { return it.ifEmpty { null } }
+        val body = bodies.get(m.accountId, m.key)
+        val code = Codes.find(m.subject, body?.plain ?: m.snippet.orEmpty())
+        if (code != null || body != null) codes[m.key] = code.orEmpty()
+        return code
     }
 
     private val firstMail = ConcurrentHashMap<String, Boolean>()

@@ -87,7 +87,7 @@ object Notifier {
                 .setSemanticAction(NotificationCompat.Action.SEMANTIC_ACTION_REPLY)
                 .setShowsUserInterface(false)
                 .build()
-            val code = app.onebox.data.Codes.find(m.subject, Mail.bodies.get(a.id, m.key)?.plain ?: m.snippet.orEmpty())
+            val code = Mail.codeIn(m)
             val public = NotificationCompat.Builder(ctx, CH_MAIL)
                 .setSmallIcon(R.drawable.ic_notify).setColor(a.color.toInt())
                 .setContentTitle("New email").setSubText(acct).build()
@@ -267,13 +267,7 @@ class NotificationActions : BroadcastReceiver() {
             return
         }
         if (intent.action == COPY) {
-            val code = intent.getStringExtra(EXTRA_CODE) ?: return
-            val clip = android.content.ClipData.newPlainText("Login code", code)
-            // Android then hides it in its clipboard preview.
-            clip.description.extras = android.os.PersistableBundle().apply { putBoolean("android.content.extra.IS_SENSITIVE", true) }
-            context.getSystemService(android.content.ClipboardManager::class.java).setPrimaryClip(clip)
-            // Android 13 and later say so themselves.
-            if (android.os.Build.VERSION.SDK_INT < 33) android.widget.Toast.makeText(context, "Code copied", android.widget.Toast.LENGTH_SHORT).show()
+            copyCode(context, intent.getStringExtra(EXTRA_CODE) ?: return)
             return
         }
         Notifier.cancel(key)
@@ -291,6 +285,15 @@ class NotificationActions : BroadcastReceiver() {
         const val REPLY = "app.onebox.REPLY"
         const val COPY = "app.onebox.COPY"
         const val EXTRA_CODE = "code"
+
+        fun copyCode(context: Context, code: String) {
+            val clip = android.content.ClipData.newPlainText("Login code", code)
+            // Android then hides it in its clipboard preview.
+            clip.description.extras = android.os.PersistableBundle().apply { putBoolean("android.content.extra.IS_SENSITIVE", true) }
+            context.getSystemService(android.content.ClipboardManager::class.java).setPrimaryClip(clip)
+            // Android 13 and later say so themselves.
+            if (android.os.Build.VERSION.SDK_INT < 33) android.widget.Toast.makeText(context, "Code copied", android.widget.Toast.LENGTH_SHORT).show()
+        }
     }
 }
 

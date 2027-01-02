@@ -8,7 +8,7 @@ object Trackers {
     /** The mail without its trackers, and how many there were. */
     class Result(val html: String, val count: Int)
 
-    private val img = Regex("<img\\b(?:[^>\"']|\"[^\"]*\"|'[^']*')*>", RegexOption.IGNORE_CASE)
+    private val img = Regex("<img\\b(?:[^>\"']++|\"[^\"]*\"|'[^']*')*>", RegexOption.IGNORE_CASE)
     private fun attribute(name: String) = Regex("\\s$name\\s*=\\s*(?:\"([^\"]*)\"|'([^']*)'|([^\\s>\"']+))", RegexOption.IGNORE_CASE)
     private val src = attribute("src"); private val width = attribute("width"); private val height = attribute("height"); private val style = attribute("style")
     private val styleWidth = Regex("(?:^|[;\\s])width\\s*:\\s*([\\d.]+)(?:px)?\\s*(?:!important)?\\s*(?:;|$)", RegexOption.IGNORE_CASE)

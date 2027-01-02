@@ -106,6 +106,18 @@ class FeaturesTest {
             assertEquals(t, plain(t))
     }
 
+    @Test fun longLinksCanBreak() {
+        fun b(s: String) = MailHtml.fit(s)
+        val url = "https://www.example.com/dp/B0H7?a=maas_adg_58EACC0C89857177A47356B0D29AA391_abs&amp;ref_=aa"
+        val out = b("<td><a title='x > y' href=\"$url\">$url</a></td>")
+        assertTrue(out.startsWith("<td><a title='x > y' href=\"$url\">https://<wbr>")); assertEquals(url, out.substringAfter("$url\">").substringBefore("</a>").replace("<wbr>", ""))
+        assertTrue(out.substringAfter("$url\">").split("<wbr>", "</a>").dropLast(1).all { it.replace("&amp;", "&").length <= 24 } && "&amp;" in out)
+        assertEquals("<img data-small src='https://e.com/a?width=900' width=\"48\">", b("<img src='https://e.com/a?width=900' width=\"48\">"))
+        for (big in listOf("<img width=600>", "<img width='100%'>", "<img style=\"max-width:40px\">", "<img src='a?width=40'>")) assertEquals(big, b(big))
+        val rules = ".averyveryverylongselectorname{background:url(https://example.com/a/b/c/d/e/f)}"
+        for (same in listOf("<style>$rules</style>ok", "<!--[if mso]><p>$rules</p><![endif]-->ok", "<p>An ordinary line, with words.</p>", "1 < 2 and 3 > 2", "<p", "<style>$rules", "", "\uD83D\uDE00 caf\u00e9")) assertEquals(same, b(same))
+    }
+
     // ---- drafts
 
     @Test fun draftsAndTheirFilesSurviveARestart() {

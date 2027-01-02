@@ -320,6 +320,25 @@ class ScreensTest {
         Mail.prefs.setQuiet("atlas.weekly@example.com", false)
     }
 
+    @Test fun loginCodesCanBeCopiedFromTheList() {
+        val ctx = RuntimeEnvironment.getApplication()
+        val long = mail(home, 201, "Peak Design", "Sign in to Peak Design", "Hi Sam", 3, seen = false)
+        Mail.bodies.put(home.id, long.key, Body(null, "Hi Sam. " + "Welcome back. ".repeat(30) + "Your login code is 707122", emptyList()))
+        val fresh = mail(work, 202, "Example", "482913 is your verification code", "", 9, seen = true)
+        val old = mail(home, 203, "Old", "555111 is your login code", "Yesterday's", 3000, seen = true)
+        var mode by mutableStateOf("dark"); var opened = 0
+        rule.setContent { OneboxTheme(DEFAULT_ACCENT, mode, CORNERS_SQUARE) { Surface(color = MaterialTheme.colorScheme.background) { androidx.compose.foundation.layout.Column(Modifier.fillMaxSize()) {
+            listOf(long, fresh, old).forEachIndexed { i, m -> ListRow(m, if (m.accountId == home.id) home else work, true, RowDensity.Default, i > 0) { opened++ } }
+            MailRow(long, home, true) { opened++ }
+        } } } }
+        rule.waitUntil(5000) { rule.onAllNodesWithText("Copy code: 707122").fetchSemanticsNodes().size == 2 && rule.onAllNodesWithText("Copy code: 482913").fetchSemanticsNodes().size == 1 }
+        rule.onNodeWithText("Copy code: 555111").assertDoesNotExist()
+        save("copy-code"); mode = "light"; save("copy-code-light")
+        rule.onAllNodesWithText("Copy code: 707122")[0].performClick()
+        assertEquals("707122", ctx.getSystemService(android.content.ClipboardManager::class.java).primaryClip!!.getItemAt(0).text.toString())
+        assertEquals(0, opened)
+    }
+
     @Test fun sweepingIsUndoneAsOne() {
         val items = Mail.inbox.value.filter { it.accountId == home.id }.take(3)
         fun left() = Mail.inbox.value.count { m -> items.any { it.key == m.key } }
