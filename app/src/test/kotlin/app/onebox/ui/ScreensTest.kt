@@ -249,6 +249,30 @@ class ScreensTest {
         rule.onNodeWithText("Undo").assertDoesNotExist()
     }
 
+    @Test fun swipingToReadLeavesTheUnreadList() {
+        val was = Mail.prefs.swipeRight.value
+        Mail.prefs.setSwipe(true, "read")
+        val item = Mail.inbox.value.first { it.subject == "Dinner on Friday?" }
+        Mail.setSeen(item, false)
+        draw("unread-swiped") { Box(Modifier.fillMaxSize()) { Inbox(); UndoBar(Modifier.align(Alignment.BottomCenter)) } }
+        rule.onNodeWithContentDescription("Show unread only").performClick()
+        // Opened mail stays...
+        rule.onNodeWithText("Your statement is ready").performClick()
+        val other = Mail.inbox.value.first { it.subject == "Your statement is ready" }
+        rule.runOnUiThread { Mail.setSeen(other, true) }
+        rule.waitUntil(3000) { Mail.find(other.key)!!.seen }
+        rule.onNodeWithText("Your statement is ready").assertIsDisplayed()
+        // ...swiped mail goes, and comes back with Undo.
+        rule.mainClock.autoAdvance = false
+        rule.onNodeWithText("Dinner on Friday?").performTouchInput { down(center); repeat(14) { moveBy(Offset(20.dp.toPx(), 0f)) }; up() }
+        fun there() = rule.onAllNodesWithText("Dinner on Friday?").fetchSemanticsNodes().isNotEmpty()
+        rule.waitUntil(3000) { rule.mainClock.advanceTimeByFrame(); !there() && rule.onAllNodesWithText("Undo").fetchSemanticsNodes().isNotEmpty() }
+        save("unread-swiped")
+        rule.onNodeWithText("Undo").performClick()
+        rule.waitUntil(3000) { rule.mainClock.advanceTimeByFrame(); there() }
+        Mail.setSeen(other, false); Mail.prefs.setSwipe(true, was)
+    }
+
     @Test fun search() {
         val state = SearchState(null)
         val opened = mutableListOf<String>()

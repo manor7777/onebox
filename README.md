@@ -40,7 +40,7 @@ A deliberately small Android mail app: add your accounts, and everything lands i
 <td width="50%" valign="top">
 
 ### 📥 Unified inbox
-Every account's INBOX merged, newest first, grouped under *Today*, *Yesterday* and weekdays like Apple Mail. With more than one account, each message carries a coloured dot and the account's name (the nickname you chose, e.g. *Work*). Each account's own inbox is one tap away in the menu. The **unread filter** at the bottom left (like iOS Mail's) shows only unread mail in any list and reads *Unread · 4* while on; mail you open stays put until you turn it off.
+Every account's INBOX merged, newest first, grouped under *Today*, *Yesterday* and weekdays like Apple Mail. With more than one account, each message carries a coloured dot and the account's name (the nickname you chose, e.g. *Work*). Each account's own inbox is one tap away in the menu. The **unread filter** at the bottom left (like iOS Mail's) shows only unread mail in any list and reads *Unread · 4* while on; mail you open stays put until you turn it off, and mail you swipe to read leaves at once (with Undo).
 
 </td>
 <td width="50%" valign="top">

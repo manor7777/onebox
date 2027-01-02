@@ -60,12 +60,17 @@ fun InboxScreen(
     val byId = accounts.associateBy { it.id }
     val all = if (folder == null) inbox else lists[folder.key].orEmpty()
     // The unread filter (the button at the bottom left), like iOS Mail's. Mail you open while filtering stays in the list
-    // until you turn the filter off or switch folders, so it doesn't vanish from under your finger.
+    // until you turn the filter off or switch folders, so you can go back to it; mail read any other way (a swipe, a
+    // notification, another device) leaves at once.
     var unreadOnly by androidx.compose.runtime.saveable.rememberSaveable { mutableStateOf(false) }
     val keep = remember(unreadOnly, folder?.key) { HashSet<String>() }
-    val items = if (!unreadOnly) all else {
-        all.forEach { if (!it.seen) keep.add(it.key) }
-        all.filter { it.key in keep }
+    val items = if (!unreadOnly) all else all.filter { !it.seen || it.key in keep }
+    fun open(m: MailItem) { if (unreadOnly) keep.add(m.key); onOpen(m) }
+    /** Swiped to read or unread. Where that takes it out of the list, it can be undone. */
+    fun toggleRead(m: MailItem) {
+        keep.remove(m.key)
+        Mail.setSeen(m, !m.seen)
+        if (unreadOnly && !m.seen) Mail.undo.value = Mail.UndoOffer("Marked as read") { Mail.setSeen(m, false) }
     }
     val unreadCount = all.count { !it.seen }
     val busy = if (folder == null) refreshing else loading == folder.key
@@ -132,16 +137,16 @@ fun InboxScreen(
                                 item(key = "day:$label") { DayHeading(label, first = si == 0) }
                                 list.forEachIndexed { i, m ->
                                     item(key = m.key) {
-                                        SwipeActions(m, inInbox, swipeLeft, swipeRight, androidx.compose.ui.graphics.RectangleShape) {
-                                            ListRow(m, byId[m.accountId], showAccount, density, divider = i > 0) { onOpen(m) }
+                                        SwipeActions(m, inInbox, swipeLeft, swipeRight, androidx.compose.ui.graphics.RectangleShape, ::toggleRead) {
+                                            ListRow(m, byId[m.accountId], showAccount, density, divider = i > 0) { open(m) }
                                         }
                                     }
                                 }
                             }
                         }
                         else -> items(items, key = { it.key }) { m ->
-                            SwipeActions(m, inInbox = folder == null || folder.fullName.equals("INBOX", true), left = swipeLeft, right = swipeRight, shape = MaterialTheme.shapes.medium) {
-                                MailRow(m, byId[m.accountId], showAccount = multi && (folder == null || folder.isUnifiedSpam), d = density) { onOpen(m) }
+                            SwipeActions(m, inInbox = folder == null || folder.fullName.equals("INBOX", true), left = swipeLeft, right = swipeRight, shape = MaterialTheme.shapes.medium, onToggleRead = ::toggleRead) {
+                                MailRow(m, byId[m.accountId], showAccount = multi && (folder == null || folder.isUnifiedSpam), d = density) { open(m) }
                             }
                         }
                     }
@@ -187,7 +192,7 @@ private fun UnreadFilterButton(active: Boolean, count: Int, onClick: () -> Unit)
 @Composable
 private fun SwipeActions(
     m: MailItem, inInbox: Boolean, left: String, right: String,
-    shape: androidx.compose.ui.graphics.Shape, content: @Composable () -> Unit,
+    shape: androidx.compose.ui.graphics.Shape, onToggleRead: (MailItem) -> Unit, content: @Composable () -> Unit,
 ) {
     val view = androidx.compose.ui.platform.LocalView.current
     fun effective(a: String) = if (a == "archive" && !inInbox) "none" else a
@@ -264,7 +269,7 @@ private fun SwipeActions(
                                 drag = 0f
                             }
                             else -> {
-                                if (act == "read") Mail.setSeen(item, !item.seen)
+                                if (act == "read") onToggleRead(item)
                                 androidx.compose.animation.core.animate(drag, 0f, animationSpec = androidx.compose.animation.core.spring(dampingRatio = 0.7f)) { v, _ -> drag = v }
                             }
                         }
